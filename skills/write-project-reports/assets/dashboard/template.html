@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" id="theme-color-meta" content="#4b5fc1">
+<link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2264%22%20height%3D%2264%22%20viewBox%3D%220%200%2064%2064%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22a%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20stop-color%3D%22%23677bd7%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23394b9b%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%222%22%20y%3D%222%22%20width%3D%2260%22%20height%3D%2260%22%20rx%3D%2216%22%20fill%3D%22url%28%23a%29%22%2F%3E%3Cpath%20d%3D%22M15%2017h11c4%200%206%202%206%206v26c-2-4-6-5-10-5h-7zm34%200H38c-4%200-6%202-6%206v26c2-4%206-5%2010-5h7z%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%223%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpath%20d%3D%22M20%2025h5m-5%207h5m14-7h5m-5%207h5%22%20stroke%3D%22%23cdd7ff%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E">
+<title>项目工作报告 · 日报与周报</title>
+<script>try{if(localStorage.getItem('project-reports-theme')==='dark')document.documentElement.dataset.theme='dark';}catch{}</script>
+<style>
+__DASHBOARD_CSS__
+</style>
+</head>
+<body>
+<header class="appbar">
+  <div class="brand"><div class="brand-symbol" data-icon="book"></div><div class="brand-title">项目工作台</div><div class="brand-divider"></div></div>
+  <nav class="type-nav" id="type-nav" aria-label="报告类型"></nav>
+  <div class="header-tools">
+    <section class="metrics" id="metrics" aria-label="归档概览"></section>
+    <span class="archive-date" id="archive-date"></span>
+    <button class="icon-button" id="theme-toggle" title="切换浅色 / 深色主题（快捷键 T）" aria-label="切换浅色或深色主题"></button>
+    <button class="icon-button" id="reload" title="重新加载已更新的看板"><span data-icon="refresh"></span><span class="label">刷新</span></button>
+  </div>
+</header>
+<main class="main" id="main">
+  <section class="project-toolbar" aria-label="项目筛选"><span class="project-toolbar-label">项目</span><nav class="project-nav" id="project-nav"></nav><button class="icon-button manage-projects" id="manage-projects">管理项目</button></section>
+  <div class="workspace">
+    <section class="library" aria-label="报告列表">
+      <div class="library-top"><h2>历史记录</h2><span class="library-total" id="library-total"></span></div>
+      <label class="search-box"><span data-icon="search"></span><input id="search" type="search" placeholder="搜索报告内容…" aria-label="搜索报告内容" aria-keyshortcuts="/"></label>
+      <div class="filter-row"><select id="month-filter" aria-label="按月份筛选"></select><button class="clear-filter" id="clear-filters">重置筛选</button></div>
+      <div class="report-list" id="report-list" aria-live="polite"></div>
+    </section>
+    <div class="report-panels" id="report-panels">
+      <article class="reader" id="reader" aria-label="详细留痕"></article>
+      <aside class="briefing hidden" id="briefing" aria-label="简报"></aside>
+    </div>
+  </div>
+  <div class="page-bottom"><span>项目工作记录 · 快捷键 / 搜索 · ↑↓ 切换报告 · T 切换主题</span><span id="page-bottom"></span></div>
+</main>
+<dialog class="project-dialog" id="project-dialog" aria-labelledby="project-dialog-title">
+  <header class="project-dialog-header"><div><h2 id="project-dialog-title">管理项目</h2><p>新增工作项目，或停用、恢复已有项目。</p></div><button class="icon-button" id="close-projects" aria-label="关闭项目管理">关闭</button></header>
+  <div class="project-dialog-body">
+    <p class="project-message" id="project-message" role="status"></p>
+    <form id="add-project-form" class="add-project-form">
+      <h3>新增项目</h3>
+      <label>项目名称<input id="new-project-name" name="name" required maxlength="40" placeholder="例如：设备巡检" autocomplete="off"></label>
+      <label>项目目录<span>可选，用于关联项目会话</span><input id="new-project-root" name="root" maxlength="500" placeholder="例如：C:/path/to/your-project" autocomplete="off"></label>
+      <button type="submit" class="project-primary">新增项目</button>
+    </form>
+    <div id="managed-projects" class="managed-projects"></div>
+    <p class="project-dialog-note">停用后保留历史报告，后续默认取材采用启用项目。</p>
+  </div>
+</dialog>
+<div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+<script type="application/json" id="report-service">null</script>
+<script type="application/json" id="report-data">__REPORT_DATA__</script>
+<script>
+'use strict';
+const DATA=JSON.parse(document.getElementById('report-data').textContent);
+const SERVICE=JSON.parse(document.getElementById('report-service').textContent);
+const $=id=>document.getElementById(id);
+const escapeHTML=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const paths={book:'M4 4h6a3 3 0 0 1 3 3v14a4 4 0 0 0-4-2H4z M20 4h-4a3 3 0 0 0-3 3v14a4 4 0 0 1 4-2h3z',grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',calendar:'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z M7 3v4 M17 3v4 M3 11h18',file:'M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6',search:'M21 21l-5-5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',refresh:'M20 7v5h-5 M4 17v-5h5 M6 7a7 7 0 0 1 12-1l2 3 M4 15l2 3a7 7 0 0 0 12-1',arrow:'M5 12h14 M14 7l5 5-5 5',copy:'M9 9h11v12H9z M15 5V2H3v14h3',download:'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5',print:'M7 8V3h10v5 M7 17H3V9h18v8h-4 M7 14h10v7H7z',layers:'M12 3l10 6-10 6L2 9z M2 13l10 6 10-6 M2 17l10 6 10-6',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5l3 2',menu:'M4 6h16 M4 12h16 M4 18h16',expand:'M8 3H3v5 M16 3h5v5 M3 16v5h5 M21 16v5h-5',close:'M5 5l14 14 M19 5L5 19',check:'M5 12l4 4L19 6',up:'M12 19V5 M6 11l6-6 6 6',info:'M12 11v6 M12 7h.01 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',sun:'M12 3v2 M12 19v2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M3 12h2 M19 12h2 M4.9 19.1l1.4-1.4 M17.7 6.3l1.4-1.4 M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',moon:'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z'};
+const icon=name=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]||paths.file}"/></svg>`;
+const requestedDay=new URLSearchParams(location.hash.slice(1)).get('daily');
+const state={kind:'all',project:'all',month:'all',search:'',selected:(DATA.reports.find(r=>r.kind==='daily'&&r.start===requestedDay)||DATA.reports[0])?.id,section:'all',raw:false,reading:false,theme:document.documentElement.dataset.theme==='dark'?'dark':'light'};
+const byProject=id=>DATA.projects.find(p=>p.id===id);
+const formatDate=(date,short=false)=>date?date.slice(short?5:0).replaceAll('-','.'):'—';
+const reportRange=r=>r.start===r.end?formatDate(r.start):`${formatDate(r.start)} — ${formatDate(r.end,r.start.slice(0,4)===r.end.slice(0,4))}`;
+const shortRange=r=>r.start===r.end?formatDate(r.start,true):`${formatDate(r.start,true)} — ${formatDate(r.end,true)}`;
+const kindLabel=kind=>kind==='weekly'?'周报':'日报';
+const reportScope=r=>r.projects.length===1?byProject(r.projects[0]).short:`综合 · ${r.projects.length} 个项目`;
+const reportTitle=r=>r.kind==='daily'?(r.projects.length===1?byProject(r.projects[0]).short+'日报':'综合日报'):'工作周报';
+function applyTheme(theme){state.theme=theme==='dark'?'dark':'light';document.documentElement.dataset.theme=state.theme;try{localStorage.setItem('project-reports-theme',state.theme);}catch{}const meta=$('theme-color-meta');if(meta)meta.content=state.theme==='dark'?'#0f131c':'#4b5fc1';const btn=$('theme-toggle');if(btn){const isDark=state.theme==='dark';btn.innerHTML=icon(isDark?'sun':'moon')+`<span class="label">${isDark?'浅色':'深色'}</span>`;btn.setAttribute('aria-pressed',String(isDark));}}
+function filteredReports(){const query=state.search.trim().toLocaleLowerCase();return DATA.reports.filter(r=>(state.kind==='all'||r.kind===state.kind)&&(state.project==='all'||r.projects.includes(state.project))&&(state.month==='all'||(r.start.slice(0,7)<=state.month&&r.end.slice(0,7)>=state.month))&&(!query||(r.markdown+' '+r.filename+' '+r.projects.map(id=>byProject(id).code).join(' ')).toLocaleLowerCase().includes(query)));}
+const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+const scrollMemory=new Map();
+let renderedScrollKey=null,progressObserver=null,progressFrame=0;
+function motion(node,frames,options={}){if(!node||reducedMotion.matches||!node.animate)return;return node.animate(frames,{duration:210,easing:'cubic-bezier(.2,.75,.25,1)',...options});}
+function focusToken(){const el=document.activeElement;if(!el?.matches('button'))return null;for(const key of ['kind','project','report','section','action'])if(el.dataset[key])return {key,value:el.dataset[key]};return null;}
+function restoreFocus(token){if(!token)return;const target=[...document.querySelectorAll(`button[data-${token.key}]`)].find(el=>el.dataset[token.key]===token.value&&el.getClientRects().length);target?.focus({preventScroll:true});}
+function rememberScroll(){const content=$('reader-content');if(content&&renderedScrollKey)scrollMemory.set(renderedScrollKey,content.scrollTop);}
+function animateContent(){const content=$('reader-content');if(!content)return;motion(content,[{opacity:.45,transform:'translateY(5px)'},{opacity:1,transform:'translateY(0)'}],{duration:220});}
+function updateReadingProgress(){progressFrame=0;const content=$('reader-content'),bar=$('reading-progress'),button=$('back-to-top');if(!content||!bar||!button)return;const distance=content.scrollHeight-content.clientHeight;const ratio=distance>1?Math.min(1,Math.max(0,content.scrollTop/distance)):1;bar.querySelector('span').style.transform=`scaleX(${ratio})`;bar.setAttribute('aria-valuenow',String(Math.round(ratio*100)));bar.classList.toggle('scrollable',distance>1);const shown=content.scrollTop>180;button.classList.toggle('visible',shown);button.disabled=!shown;button.tabIndex=shown?0:-1;button.setAttribute('aria-hidden',String(!shown));$('reader').classList.toggle('has-scrolled',content.scrollTop>4);}
+function scheduleProgress(){if(!progressFrame)progressFrame=requestAnimationFrame(updateReadingProgress);}
+function setupReadingProgress(){progressObserver?.disconnect();const content=$('reader-content');if(!content)return;content.addEventListener('scroll',scheduleProgress,{passive:true});if(window.ResizeObserver){progressObserver=new ResizeObserver(scheduleProgress);progressObserver.observe(content);for(const child of content.children)progressObserver.observe(child);}updateReadingProgress();}
+function toast(text,success=true){const node=$('toast');clearTimeout(toast.timer);clearTimeout(toast.cleanup);node.innerHTML=`<span class="toast-symbol">${icon(success?'check':'info')}</span><span>${escapeHTML(text)}</span>`;node.classList.add('is-visible');toast.timer=setTimeout(()=>{node.classList.remove('is-visible');toast.cleanup=setTimeout(()=>node.replaceChildren(),200);},2400);}
+function actionFeedback(action){const button=document.querySelector(`button[data-action="${action}"]`);if(!button)return;const original=button.feedbackOriginal||button.innerHTML;button.feedbackOriginal=original;clearTimeout(button.feedbackTimer);button.classList.add('action-success');button.innerHTML=icon('check')+`<span>${action.startsWith('copy')?'已复制':'已下载'}</span>`;motion(button,[{transform:'scale(.94)'},{transform:'scale(1)'}]);button.feedbackTimer=setTimeout(()=>{if(button.isConnected){button.innerHTML=original;button.classList.remove('action-success');}},1700);}
+document.addEventListener('pointerdown',event=>{if(event.button!==0||reducedMotion.matches)return;const button=event.target.closest('button');if(!button||button.disabled)return;const rect=button.getBoundingClientRect();const host=document.createElement('span');host.className='tap-feedback';host.setAttribute('aria-hidden','true');Object.assign(host.style,{left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px',borderRadius:getComputedStyle(button).borderRadius});const wave=document.createElement('i'),size=Math.max(rect.width,rect.height)*1.6;Object.assign(wave.style,{width:size+'px',height:size+'px',left:(event.clientX-rect.left-size/2)+'px',top:(event.clientY-rect.top-size/2)+'px'});host.append(wave);document.body.append(host);const animation=motion(wave,[{transform:'scale(0)',opacity:.2},{transform:'scale(1)',opacity:0}],{duration:380});if(animation)animation.finished.then(()=>host.remove(),()=>host.remove());else host.remove();},{passive:true});
+reducedMotion.addEventListener('change',event=>{if(event.matches){document.getAnimations().forEach(a=>a.cancel());document.querySelectorAll('.tap-feedback').forEach(el=>el.remove());}});
+function renderNav(){
+  $('type-nav').innerHTML=[['all','全部报告','grid'],['weekly','周报','calendar'],['daily','日报','file']].map(([id,label,ico])=>`<button class="nav-button ${state.kind===id?'active':''}" data-kind="${id}" aria-pressed="${state.kind===id}">${icon(ico)}<span>${label}</span><span class="count">${id==='all'?DATA.reports.length:DATA.reports.filter(r=>r.kind===id).length}</span></button>`).join('');
+  $('project-nav').innerHTML=`<button class="nav-button project-button ${state.project==='all'?'active':''}" data-project="all" aria-pressed="${state.project==='all'}">${icon('layers')}<span>全部项目</span></button>`+DATA.projects.filter(p=>p.active!==false||p.id===state.project).map(p=>`<button class="nav-button project-button ${state.project===p.id?'active':''}" data-project="${p.id}" aria-pressed="${state.project===p.id}" style="--project-color:${p.color}"><i class="dot"></i><span class="project-label">${escapeHTML(p.short)}${p.active===false?' · 已停用':''}</span></button>`).join('');
+}
+function renderMetrics(){const covered=DATA.projects.filter(p=>p.active!==false).length;$('metrics').innerHTML=`<span><strong>${DATA.reports.length}</strong> 份报告</span><span><strong>${covered}</strong> 个项目</span>`;}
+function renderList(reports){
+  $('library-total').textContent=`${reports.length} 份`;
+  const list=$('report-list'),previousScroll=list.scrollTop;
+  if(!reports.length){list.innerHTML=`<div class="empty">${icon('search')}<strong>暂无匹配报告</strong>调整关键词、月份或项目查看。<button class="icon-button" data-action="reset">查看全部报告</button></div>`;return;}
+  list.innerHTML=reports.map(r=>{const dots=r.projects.map(id=>byProject(id)).filter(Boolean).map(p=>`<i style="background:${p.color}" title="${escapeHTML(p.short)}"></i>`).join('');return `<button class="report-card ${state.selected===r.id?'active':''}" data-report="${r.id}" aria-label="${escapeHTML(reportTitle(r)+' '+reportRange(r))}" aria-pressed="${state.selected===r.id}"><span class="card-top"><span class="card-date">${shortRange(r)}</span><span class="badge ${r.kind}">${kindLabel(r.kind)}</span></span><span class="card-bottom"><span class="card-scope">${escapeHTML(reportScope(r))}</span><span class="card-meta"><span class="card-dots" aria-hidden="true">${dots}</span><span class="card-year">${r.end.slice(0,4)}</span></span></span></button>`;}).join('');
+  list.scrollTop=previousScroll;
+}
+function visibleSections(report){return report.sections.map(s=>({...s,blocks:s.blocks.filter(b=>state.project==='all'||!b.projects.length||b.projects.includes(state.project))})).filter(s=>s.blocks.length);}
+function walkTextNodes(root,pattern,wrapFn){if(!root)return;const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);const nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);for(const node of nodes){if(node.parentElement?.closest('code,pre,a,strong,mark,.num-hl'))continue;const text=node.textContent;let match,cursor=0,found=false;const frag=document.createDocumentFragment();pattern.lastIndex=0;while((match=pattern.exec(text))!==null){if(!match[0])break;if(match.index>cursor)frag.append(document.createTextNode(text.slice(cursor,match.index)));frag.append(wrapFn(match[0]));cursor=match.index+match[0].length;found=true;}if(found){if(cursor<text.length)frag.append(document.createTextNode(text.slice(cursor)));node.replaceWith(frag);}}}
+function emphasizeMetrics(){if(state.raw)return;const re=/\d+(?:,\d+)*(?:\.\d+)?(?:\s*%|\s*\/\s*\d+|\s*(?:排|行|页|项|个|份|处|张|秒|分|MiB|MB|GB|KB))/g;walkTextNodes($('reader-content'),re,txt=>{const s=document.createElement('span');s.className='num-hl';s.textContent=txt;return s;});}
+function highlightSearch(){const query=state.search.trim();if(!query||state.raw)return;const walker=document.createTreeWalker($('reader-content'),NodeFilter.SHOW_TEXT);const nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);for(const node of nodes){const text=node.textContent;let cursor=0,pos;const frag=document.createDocumentFragment();let found=false;while((pos=text.toLocaleLowerCase().indexOf(query.toLocaleLowerCase(),cursor))!==-1){frag.append(document.createTextNode(text.slice(cursor,pos)));const mark=document.createElement('mark');mark.textContent=text.slice(pos,pos+query.length);frag.append(mark);cursor=pos+query.length;found=true;}if(found){frag.append(document.createTextNode(text.slice(cursor)));node.replaceWith(frag);}}}
+function briefSections(report){return (report?.brief?.sections||[]).map(section=>({...section,items:section.items.filter(item=>state.project==='all'||item.project===state.project)})).filter(section=>section.items.length||section.title!=='需关注');}
+function briefText(report){const emptyPlan=report?.kind==='weekly'?'下周计划':'明天';return briefSections(report).map(section=>section.title+'：\n'+(section.items.length?section.items.map((item,i)=>`${i+1}. ${item.name}：${item.text}`).join('\n'):(state.project==='all'&&section.title===emptyPlan?'暂无已确认安排。':'暂无对应内容。'))).join('\n\n');}
+function renderBrief(report){
+  const visible=Boolean(report&&(report.kind==='daily'||report.kind==='weekly')), panel=$('briefing');
+  $('report-panels').classList.toggle('has-brief',visible);panel.classList.toggle('hidden',!visible);
+  if(!visible){panel.replaceChildren();return;}
+  const sections=briefSections(report);
+  const emptyPlan=report.kind==='weekly'?'下周计划':'明天';
+  const footerHint=report.kind==='weekly'?'本周成果 · 下周计划':'今日重点 · 明日安排';
+  panel.innerHTML=`<header class="brief-header"><div><h2>简报</h2><p>${escapeHTML(reportRange(report))}</p></div><div class="brief-actions"><button data-action="copy-brief" aria-label="复制简报" ${report.brief?'':'disabled'}>${icon('copy')}<span>复制简报</span></button></div></header><div class="brief-content" id="brief-content" tabindex="0" aria-label="阅读简报">${report.brief?sections.map(section=>`<section class="brief-section"><h3>${escapeHTML(section.title)}：</h3>${section.items.length?`<ol>${section.items.map(item=>`<li data-proj="${escapeHTML(item.project)}" style="--project-color:${byProject(item.project)?.color||'#4b5fc1'}"><strong>${escapeHTML(item.name)}：</strong>${escapeHTML(item.text)}</li>`).join('')}</ol>`:`<p class="brief-empty">${state.project==='all'&&section.title===emptyPlan?'暂无已确认安排。':'暂无对应内容。'}</p>`}</section>`).join(''):'<div class="empty"><strong>本期简报待整理</strong>详细工作记录可在左侧查看。</div>'}</div><footer class="brief-footer"><span>${footerHint}</span><span>悬停可联动高亮</span></footer>`;
+}
+function renderProjectBlock(report,b){
+  const proj=b.projects.length===1?byProject(b.projects[0]):null;
+  const color=proj?proj.color:'#7b9c7b';
+  const cls=proj?'has-project':'is-neutral';
+  const projAttr=proj?` data-proj="${escapeHTML(proj.id)}"`:'';
+  const singleDaily=report.kind==='daily'&&!b.heading&&proj&&b.html.match(/^<ul>\s*<li><strong>[^<]+：<\/strong>([\s\S]*?)<\/li>\s*<\/ul>$/);
+  if(singleDaily){
+    return `<div class="project-block ${cls}"${projAttr} style="--project-color:${color}"><div class="project-pill"><i></i>${escapeHTML(proj.short)}</div><div class="daily-entry">${singleDaily[1]}</div></div>`;
+  }
+  return `<div class="project-block ${cls}"${projAttr} style="--project-color:${color}">${b.heading?`<h4 class="project-heading">${escapeHTML(b.heading.replace(/^[一二三四五六七八九十\d]+[、.．]\s*/,''))}</h4>`:''}<div class="markdown">${b.html}</div></div>`;
+}
+function renderReader(report,options={}){
+  renderBrief(report);
+  const focused=focusToken();rememberScroll();progressObserver?.disconnect();
+  renderedScrollKey=null;
+  if(!report){$('reader').innerHTML=`<div class="empty no-report-view">${icon('book')}<strong>选择一份报告开始阅读</strong>调整筛选条件，查看对应阶段的工作记录。</div>`;return;}
+  const sections=visibleSections(report);
+  if(state.section!=='all'&&!sections.some(s=>s.id===state.section))state.section='all';
+  const selectedSections=state.section==='all'?sections:sections.filter(s=>s.id===state.section);
+  const contents=state.raw?`<pre class="raw-source">${escapeHTML(report.detail_markdown||report.markdown)}</pre>`:selectedSections.map(section=>{const isPlan=['明天','计划','下周计划'].includes(section.title);return `<section class="report-section" id="${section.id}"><h3 class="section-heading ${isPlan?'is-plan':''}"><span class="section-label">${escapeHTML(section.title)}</span>${section.note?`<span class="section-note">${escapeHTML(section.note)}</span>`:''}<span class="section-total">${section.blocks.reduce((n,b)=>n+(b.html.match(/<li>/g)||[]).length,0)} 条</span></h3>${section.blocks.map(b=>renderProjectBlock(report,b)).join('')}</section>`;}).join('');
+  const scope=state.project==='all'?reportScope(report):byProject(state.project).short;
+  renderedScrollKey=[report.id,state.project,state.section,state.raw].join('|');
+  $('reader').innerHTML=`<div class="reader-header"><div class="reader-heading-row"><h2 class="reader-title">${escapeHTML(reportTitle(report))}<span class="reader-date">${reportRange(report)}</span></h2><div class="reader-actions"><button data-action="copy" title="复制报告" aria-label="复制报告">${icon('copy')}<span>复制</span></button><button data-action="download" title="下载原文" aria-label="下载原文">${icon('download')}<span>下载</span></button><button data-action="print" title="打印当前视图" aria-label="打印当前视图">${icon('print')}<span>打印</span></button><button data-action="reading" title="切换专注阅读" aria-label="切换专注阅读" aria-pressed="${state.reading}" aria-keyshortcuts="Escape">${icon(state.reading?'close':'expand')}</button></div></div><div class="reader-subtitle"><span class="reader-scope">${report.kind==='daily'?'详细留痕 · ':report.kind==='weekly'?'完整周报 · ':''}${escapeHTML(scope)}</span>${report.context_html?`<span class="reader-context">${report.context_html}</span>`:''}<button class="view-toggle ${state.raw?'active':''}" data-action="source">${state.raw?'返回阅读':'查看原文'}</button></div></div><div class="tabs ${state.raw?'hidden':''}" role="tablist" aria-label="报告章节"><button class="tab ${state.section==='all'?'active':''}" data-section="all" role="tab" aria-selected="${state.section==='all'}">全部</button>${sections.map(s=>`<button class="tab ${state.section===s.id?'active':''}" data-section="${s.id}" role="tab" aria-selected="${state.section===s.id}">${escapeHTML(s.title)}</button>`).join('')}</div><div class="reading-progress" id="reading-progress" role="progressbar" aria-label="阅读进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div><div class="reader-content" id="reader-content" tabindex="0" aria-label="阅读报告">${contents||'<div class="empty">此项目在该报告中暂无对应内容。</div>'}</div><button class="back-to-top" id="back-to-top" data-action="top" title="返回顶部" aria-label="返回顶部" aria-hidden="true" tabindex="-1" disabled>${icon('up')}</button><footer class="reader-footer"><span class="footer-file">${icon('file')}${escapeHTML(report.path)} · ${escapeHTML(report.source_heading)}</span></footer>`;
+  emphasizeMetrics();
+  highlightSearch();
+  $('reader-content').scrollTop=scrollMemory.get(renderedScrollKey)||0;
+  setupReadingProgress();restoreFocus(focused);if(options.animate!==false)animateContent();
+}
+function render(options={}){const focused=focusToken();const reports=filteredReports();if(!reports.some(r=>r.id===state.selected))state.selected=reports[0]?.id;renderNav();renderList(reports);renderReader(reports.find(r=>r.id===state.selected),options);$('main').classList.toggle('reading-mode',state.reading);restoreFocus(focused);scheduleProgress();}
+function reset(){state.kind='all';state.project='all';state.month='all';state.search='';state.section='all';state.raw=false;$('search').value='';$('month-filter').value='all';render();}
+async function copyMarkdown(text,action='copy',message='报告已复制'){try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(text);}else{const field=document.createElement('textarea');field.value=text;field.style.position='fixed';field.style.opacity='0';document.body.append(field);field.select();const ok=document.execCommand('copy');field.remove();if(!ok)throw new Error('copy');}actionFeedback(action);toast(message);}catch{toast('请选中需要的正文并复制',false);}}
+document.addEventListener('click',event=>{const button=event.target.closest('button');if(!button)return;if(button.dataset.kind){state.kind=button.dataset.kind;state.section='all';render();}else if(button.dataset.project){state.project=button.dataset.project;state.section='all';state.raw=false;render();}else if(button.dataset.report){state.selected=button.dataset.report;state.section='all';state.raw=false;render();}else if(button.dataset.section){state.section=button.dataset.section;renderReader(DATA.reports.find(r=>r.id===state.selected));}else if(button.dataset.action){const report=DATA.reports.find(r=>r.id===state.selected);switch(button.dataset.action){case'reset':reset();break;case'copy':copyMarkdown(report.detail_markdown||report.markdown);break;case'copy-brief':if(report.brief)copyMarkdown(briefText(report),'copy-brief','简报已复制');break;case'download':{const url=URL.createObjectURL(new Blob([report.markdown],{type:'text/markdown;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=report.filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);actionFeedback('download');toast('已下载 Markdown 原文');break;}case'top':$('reader-content').scrollTo({top:0,behavior:reducedMotion.matches?'auto':'smooth'});break;case'print':window.print();break;case'source':state.raw=!state.raw;renderReader(report);break;case'reading':state.reading=!state.reading;render({animate:false});motion($('reader'),[{opacity:.65},{opacity:1}],{duration:180});break;}}
+});
+$('report-panels').addEventListener('mouseover',event=>{const item=event.target.closest('[data-proj]');if(!item)return;const pid=item.dataset.proj;$('report-panels').querySelectorAll(`[data-proj="${CSS.escape(pid)}"]`).forEach(el=>el.classList.add('linked-highlight'));});
+$('report-panels').addEventListener('mouseout',event=>{const item=event.target.closest('[data-proj]');if(!item)return;const pid=item.dataset.proj;$('report-panels').querySelectorAll(`[data-proj="${CSS.escape(pid)}"]`).forEach(el=>el.classList.remove('linked-highlight'));});
+$('theme-toggle').addEventListener('click',()=>applyTheme(state.theme==='dark'?'light':'dark'));
+$('search').addEventListener('input',event=>{if(event.isComposing)return;state.search=event.target.value;render({animate:false});});$('search').addEventListener('compositionend',event=>{state.search=event.target.value;render({animate:false});});$('month-filter').addEventListener('change',event=>{state.month=event.target.value;render();});$('clear-filters').addEventListener('click',reset);$('reload').addEventListener('click',()=>{$('reload').classList.add('refreshing');requestAnimationFrame(()=>location.reload());});
+
+let projectBusy=false;
+function projectMessage(message=''){$('project-message').textContent=message;}
+function renderProjectManager(){
+  $('managed-projects').innerHTML=[true,false].map(active=>{const projects=DATA.projects.filter(p=>(p.active!==false)===active);return `<section><h3>${active?'启用中':'已停用'} · ${projects.length}</h3>${projects.length?projects.map(p=>`<div class="managed-project-row"><div class="managed-project-info"><div class="managed-project-name">${escapeHTML(p.name)}</div><div class="managed-project-root">${escapeHTML(p.roots.join('；')||'项目目录待补充')}</div></div><div class="managed-project-actions">${DATA.reports.some(r=>r.projects.includes(p.id))?`<button class="icon-button" data-project-history="${p.id}">查看记录</button>`:''}<button class="icon-button" data-managed-project="${p.id}" data-project-active="${!active}" aria-label="${active?'停用':'恢复'}${escapeHTML(p.name)}">${active?'停用':'恢复'}</button></div></div>`).join(''):'<p class="managed-project-empty">暂无项目</p>'}</section>`;}).join('');
+  $('add-project-form').querySelectorAll('input,button').forEach(el=>el.disabled=projectBusy||!SERVICE);
+  $('managed-projects').querySelectorAll('[data-managed-project]').forEach(el=>el.disabled=projectBusy||!SERVICE);
+}
+async function projectRequest(change){
+  const response=await fetch('/api/projects',{method:change?'POST':'GET',headers:{'X-Report-Token':SERVICE.token,...(change?{'Content-Type':'application/json'}:{})},...(change?{body:JSON.stringify({...change,revision:DATA.projectRevision})}:{})});
+  const result=await response.json();if(!response.ok)throw new Error(result.error||'项目保存失败，请重试。');
+  DATA.projects=result.projects;DATA.projectRevision=result.revision;if(result.reports)DATA.reports=result.reports;
+}
+async function openProjectManager(){
+  $('project-dialog').showModal();projectMessage();
+  if(!SERVICE){projectMessage('通过“打开报告看板.cmd”入口打开后，即可新增、停用或恢复项目。');renderProjectManager();return;}
+  projectBusy=true;renderProjectManager();
+  try{await projectRequest();renderMetrics();render({animate:false});}catch(error){projectMessage(error.message||'项目配置读取失败，请重试。');}
+  finally{projectBusy=false;renderProjectManager();}
+}
+async function saveProject(change){
+  if(projectBusy||!SERVICE)return;
+  projectBusy=true;projectMessage();renderProjectManager();
+  try{await projectRequest(change);if(change.action==='status'&&change.active===false&&state.project===change.id)state.project='all';if(change.action==='add')$('add-project-form').reset();renderMetrics();render({animate:false});toast(change.action==='add'?'项目已新增':change.active?'项目已恢复':'项目已停用');}
+  catch(error){projectMessage(error.message||'保存失败，请重新打开项目管理后重试。');}
+  finally{projectBusy=false;renderProjectManager();}
+}
+$('manage-projects').addEventListener('click',openProjectManager);
+$('close-projects').addEventListener('click',()=>{$('project-dialog').close();$('manage-projects').focus();});
+$('add-project-form').addEventListener('submit',event=>{event.preventDefault();saveProject({action:'add',name:$('new-project-name').value.trim(),root:$('new-project-root').value.trim()});});
+$('managed-projects').addEventListener('click',event=>{const button=event.target.closest('button');if(!button)return;if(button.dataset.managedProject)saveProject({action:'status',id:button.dataset.managedProject,active:button.dataset.projectActive==='true'});if(button.dataset.projectHistory){state.project=button.dataset.projectHistory;state.kind='all';state.month='all';state.search='';state.section='all';state.raw=false;$('search').value='';$('month-filter').value='all';$('project-dialog').close();render();}});
+
+$('search').title='搜索报告内容（快捷键 /）';
+document.addEventListener('keydown',event=>{const editable=event.target.closest('input,textarea,select,[contenteditable="true"]');if(event.key==='/'&&!editable&&!event.ctrlKey&&!event.metaKey&&!event.altKey){event.preventDefault();if(state.reading){state.reading=false;render({animate:false});}$('search').focus();return;}if(event.key==='Escape'&&state.reading&&!editable){event.preventDefault();state.reading=false;render({animate:false});document.querySelector('[data-action="reading"]')?.focus({preventScroll:true});return;}if(!editable&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&(event.key==='t'||event.key==='T')&&!$('project-dialog').open){applyTheme(state.theme==='dark'?'light':'dark');return;}if(!editable&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&(event.key==='ArrowDown'||event.key==='ArrowUp')&&!$('project-dialog').open){const list=filteredReports();const idx=list.findIndex(r=>r.id===state.selected);if(idx!==-1){event.preventDefault();state.selected=list[(idx+(event.key==='ArrowDown'?1:-1)+list.length)%list.length].id;state.section='all';state.raw=false;render();}return;}if(event.target.matches('[role="tab"]')&&['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const tabs=[...document.querySelectorAll('.tab')],index=tabs.indexOf(event.target);const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;const section=tabs[next].dataset.section;tabs[next].click();[...document.querySelectorAll('.tab')].find(tab=>tab.dataset.section===section)?.focus({preventScroll:true});}});
+const months=new Set();for(const report of DATA.reports){let cursor=report.start.slice(0,7);const last=report.end.slice(0,7);for(let i=0;cursor<=last&&i<240;i++){months.add(cursor);let[y,m]=cursor.split('-').map(Number);m++;if(m>12){m=1;y++;}cursor=`${y}-${String(m).padStart(2,'0')}`;}}
+$('month-filter').innerHTML='<option value="all">全部月份</option>'+[...months].sort().reverse().map(m=>`<option value="${m}">${m.replace('-',' 年 ')} 月</option>`).join('');
+document.querySelectorAll('[data-icon]').forEach(node=>node.innerHTML=icon(node.dataset.icon));$('archive-date').textContent=DATA.reports[0]?`最新归档 ${formatDate(DATA.reports[0].end)}`:'等待第一份报告';$('page-bottom').textContent=`${DATA.reports.length} 份报告已归档 · ${DATA.generated} 更新`;applyTheme(state.theme);renderMetrics();render();
+</script>
+</body>
+</html>

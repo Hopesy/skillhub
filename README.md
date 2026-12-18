@@ -16,6 +16,7 @@ npx skills add Hopesy/skillhub --list
 # 安装单个指定技能（例如安装到全局）
 npx skills add Hopesy/skillhub --skill harness-run -g
 npx skills add Hopesy/skillhub --skill code-review -g
+npx skills add Hopesy/skillhub --skill write-project-reports -g
 
 # 指定安装到特定 Agent（如 claude-code / codex）
 npx skills add Hopesy/skillhub --skill revit-api -a claude-code
@@ -32,6 +33,7 @@ npx skills remove
 | :--- | :--- | :--- | :--- |
 | **研发与协同** | [harness-run](skills/harness-run/) | 新老项目标准化接入、跨会话可追溯记忆留存与“编码→测试→真实验收”自主推进 | Python 3、Git |
 | **研发与协同** | [code-review](skills/code-review/) | 本地三端代理（Codex / Claude Code / `agy`）分工协同：方案讨论起草、确定性 6 门过滤审查、跨代理执行 TODO 与漏洞验收 | Python 3、Git、本机 `codex` / `claude` / `agy` |
+| **研发与协同** | [write-project-reports](skills/write-project-reports/) | 从 Claude Code / Codex / Antigravity 三端会话与项目记录自动生成中文日报与周报，内置双栏「完整版 + 零黑话可复制简报」离线 HTML 看板与动态项目管理 | Python 3（读取 `.zst` 归档需 3.14+）、Git、可选 `ego-browser` |
 | **Revit 开发** | [saury-revit](skills/saury-revit/) | 基于 `Saury.Revit.Template` 交互式创建 Revit 2026 插件工程（MVVM + DI）并按规范扩展功能 | .NET 8.0+ SDK、Revit 2026 |
 | **Revit 开发** | [revit-api](skills/revit-api/) | 基于 `RevitAPI.dll v26.0.4.0` 的离线精准 API 查询库（30 个命名空间 / 2,724 个类型 + 11 套核心模式） | Python 3 |
 | **Revit 开发** | [revit-automate-test](skills/revit-automate-test/) | Revit 插件真机验收：程序集预加载冒烟、`.addin`/MSI 部署核验、UI Automation 驱动 WPF 与 Journal 取证 | Windows PowerShell、Revit 真机环境 |
@@ -68,11 +70,21 @@ npx skills remove
   - `用 code-review 先审查当前设计方案，修订后执行 TODO 实现，最后用 Codex 验收并一次性修完所有问题。`
   - `用 $code-review（--agent agy）先起草并执行重构计划，再对当前工作区改动做代码漏洞审查。`
 
+#### 3. [`write-project-reports`](skills/write-project-reports/) — 三端会话取材的中文日报周报与双栏离线看板
+- **解决什么问题**：跨多个项目并行使用 Claude Code、Codex 和 Antigravity 开发时，写日报/周报容易漏掉细节、混淆阶段状态，且研发留痕版与面向领导汇报的大白话版本难以兼顾。
+- **核心能力**：
+  - **三来源固定窗口取材**：按北京时间 17:00 截点（周末归周一、周报上周五至本周五）只读扫描三端会话日志，自动识别 Git worktree 与目录切换，支持分页读取、增量缓存与未归属候选核对。
+  - **双栏呈现 + 零黑话一键复制**：日报与周报均在同一份 Markdown 内维护左侧完整正文与右侧面向领导的零黑话简报，看板并列展示并支持同项目悬停联动、按项目筛选与一键复制无 Markdown 符号的汇报纯文本。
+  - **事实校验、记忆保留与动态项目管理**：内置源文件指纹防覆盖、用户措辞修正持久化、阶段重点跟踪，以及看板内直接新增/停用/恢复项目（本地私有配置与术语规则自动 `.gitignore` 隔离）。
+- **常用调用示例**：
+  - `/write-project-reports 写今天的日报`
+  - `/write-project-reports 周报，从上周五到今天下午`
+
 ---
 
 ### 二、BIM / Autodesk Revit 二次开发套件
 
-#### 3. [`saury-revit`](skills/saury-revit/) — Revit 2026 插件工程脚手架与扩展器
+#### 4. [`saury-revit`](skills/saury-revit/) — Revit 2026 插件工程脚手架与扩展器
 - **解决什么问题**：手动新建 Revit 插件容易配错 `.csproj` 框架目标、`.addin` GUID、Host 依赖注入容器或 `Debug_R26` 附加调试路径。
 - **核心能力**：
   - 自动检查并引导安装 `.NET 8.0+ SDK` 与 `Saury.Revit.Template` 模板。
@@ -81,7 +93,7 @@ npx skills remove
 - **常用调用示例**：
   - `用 saury-revit 创建一个名为 Acme.WallTools 的 Revit 2026 插件项目并验证编译。`
 
-#### 4. [`revit-api`](skills/revit-api/) — Revit 2026 离线精准 API 查询参考
+#### 5. [`revit-api`](skills/revit-api/) — Revit 2026 离线精准 API 查询参考
 - **解决什么问题**：LLM 直接凭预训练记忆写 Revit 二次开发代码时，常会幻觉出不存在的方法重载或混用旧版已废弃接口。
 - **核心能力**：
   - 内置基于 `RevitAPI.dll v26.0.4.0` 构建的完整离线检索库，覆盖 **30 个命名空间、2,724 个类型**。
@@ -90,7 +102,7 @@ npx skills remove
 - **常用调用示例**：
   - `查一下 Revit 2026 里 FilteredElementCollector 和 IUpdater 的准确签名与用法示例。`
 
-#### 5. [`revit-automate-test`](skills/revit-automate-test/) — Revit 插件真机部署与 UI 自动化测试
+#### 6. [`revit-automate-test`](skills/revit-automate-test/) — Revit 插件真机部署与 UI 自动化测试
 - **解决什么问题**：插件编译成功并不代表交付可用——代码混淆（如 Confuser）破坏元数据、MSI 安装遗漏依赖、`.addin` 路径错误、WPF 参数窗口交互异常等问题只能在真实宿主环境中暴露。
 - **核心能力**：
   - **分层前置门禁**：启动重量级 Revit 前，先用 `Test-DotNetAssemblyLoad.ps1` 做程序集加载冒烟（秒级捕获 `BadImageFormatException` 与混淆元数据损坏），再用 `Get-RevitAddinDeployment.ps1` 核验 `.addin`、文件版本与哈希。
@@ -103,7 +115,7 @@ npx skills remove
 
 ### 三、文档处理与内容发布工具
 
-#### 6. [`pdf-patch`](skills/pdf-patch/) — 扫描版 / 图片型 PDF 局部文字无痕修补
+#### 7. [`pdf-patch`](skills/pdf-patch/) — 扫描版 / 图片型 PDF 局部文字无痕修补
 - **解决什么问题**：纯图像扫描版 PDF（如扫描公文、合同、图纸说明）没有可编辑文本层，直接用常规 PDF 编辑器覆盖会留下刺眼白底色块、字体字重失真或多次保存后整页模糊。
 - **核心能力**：
   - 使用 `inspect_pdf.py` 与 `find_dark_runs.py` 在高倍渲染图上按暗像素分布精确测定单字/短语像素边界。
@@ -112,7 +124,7 @@ npx skills remove
 - **常用调用示例**：
   - `用 pdf-patch 把这份扫描版 PDF 第 1 页第 3 行的错别字修补为“为”，保持原公文仿宋字体和纸张底色一致。`
 
-#### 7. [`typos-publish`](skills/typos-publish/) — Markdown 博客元数据生成与一键发布
+#### 8. [`typos-publish`](skills/typos-publish/) — Markdown 博客元数据生成与一键发布
 - **解决什么问题**：本地撰写的原始 Markdown 技术文章缺少博客系统所需的规范 Frontmatter，手动翻译英文 URL `slug`、归纳摘要并逐篇上传效率低。
 - **核心能力**：
   - 在不改动原文件正文的前提下，自动提取文章标题、生成简短语义化英文 `kebab-case slug`（非拼音或日期）、提炼单句摘要与 1–3 个分类标签。

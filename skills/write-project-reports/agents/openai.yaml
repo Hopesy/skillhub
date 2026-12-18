@@ -1,0 +1,4 @@
+interface:
+  display_name: "项目日报与周报"
+  short_description: "汇总 Claude Code、Codex、Antigravity 聊天生成日报周报，并立即打开看板"
+  default_prompt: "请使用 $write-project-reports，日报默认从上次取材检查点开始，明确指定范围时按指定范围，同时读取 Claude Code、Codex 和 Antigravity 的相关项目聊天，结合我的补充与项目验证记录生成日报或周报，核对事实、上一份计划和用户修正，精简内容并安全合并到 data/daily.md 或 data/week.md，日报按日期唯一保存，随后刷新并复用已有看板。"

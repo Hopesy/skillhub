@@ -1,0 +1,17 @@
+[
+  {
+    "id": "alpha-milestone",
+    "project": "ProjectAlpha",
+    "objective": "完成核心业务流程端到端验收与首版上线",
+    "confirmedOn": "2026-01-01",
+    "latestConfirmedOn": "2026-01-01",
+    "status": "active",
+    "condition": "依托测试环境与真实样本集推进",
+    "exitCondition": "核心用例全部通过验收并顺利发布。",
+    "reviewWhen": "每期报告生成前结合最新进展复核",
+    "reviewedAt": "2026-01-01T17:00:00+08:00",
+    "sourceWindowEnd": "2026-01-01T17:00:00+08:00",
+    "currentFocus": "补齐剩余端到端回归并准备上线。",
+    "progressReview": "已完成主流程开发与自测。"
+  }
+]

@@ -1,0 +1,30 @@
+[
+  {
+    "id": "alpha",
+    "name": "示例项目甲",
+    "short": "示例项目甲",
+    "code": "ProjectAlpha",
+    "color": "#277f74",
+    "aliases": [
+      "ProjectAlpha",
+      "示例项目甲"
+    ],
+    "roots": [
+      "Desktop/ProjectAlpha"
+    ]
+  },
+  {
+    "id": "beta",
+    "name": "示例项目乙",
+    "short": "示例项目乙",
+    "code": "ProjectBeta",
+    "color": "#6581c3",
+    "aliases": [
+      "ProjectBeta",
+      "示例项目乙"
+    ],
+    "roots": [
+      "Desktop/ProjectBeta"
+    ]
+  }
+]

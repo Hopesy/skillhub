@@ -1,6 +1,11 @@
 # local-only credentials (see skills/typos-publish/config.example.json)
 skills/typos-publish/config.json
 
+# local-only project report configurations (see skills/write-project-reports/references/*.example.json)
+skills/write-project-reports/references/projects.json
+skills/write-project-reports/references/stage-priorities.json
+skills/write-project-reports/references/term-rules.json
+
 # python bytecode cache
 __pycache__/
 *.pyc
