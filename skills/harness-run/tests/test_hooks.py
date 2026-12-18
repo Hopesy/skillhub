@@ -356,6 +356,68 @@ class HookTests(unittest.TestCase):
                     install(self.root, host)
                 self.assertEqual(list(outside.iterdir()), [])
 
+    def test_legacy_antigravity_windows_prefix_upgrades_without_duplicating(self):
+        legacy = {
+            "type": "command",
+            "command": "powershell.exe -NoProfile -NonInteractive -EncodedCommand " + (
+                __import__("base64").b64encode(
+                    "& 'C:\\Python\\python.exe' '-B' '-X' 'utf8' 'C:\\skill\\session_start.py' '--host' 'antigravity' '--project' 'C:\\proj'; exit $LASTEXITCODE"
+                    .encode("utf-16le")
+                ).decode("ascii")
+            ),
+            "timeout": 10,
+        }
+        self.save("antigravity", json.dumps({HOOK_NAME: {"SessionStart": [legacy]}}))
+        self.assertEqual(install(self.root, "antigravity")["status"], "updated")
+        saved = json.loads(self.path("antigravity").read_text(encoding="utf-8"))
+        self.assertEqual(len(saved[HOOK_NAME]["SessionStart"]), 1)
+        if os.name == "nt":
+            self.assertIn("-WindowStyle Hidden", saved[HOOK_NAME]["SessionStart"][0]["command"])
+
+    def test_claude_local_option_and_git_tracked_warning(self):
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        subprocess.run(["git", "-C", str(self.root), "config", "user.email", "test@example.com"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "config", "user.name", "Test"], check=True)
+        local_res = install(self.root, "claude", local=True)
+        self.assertEqual(local_res["status"], "updated")
+        self.assertTrue(local_res["config"].endswith(".claude\\settings.local.json") or
+                        local_res["config"].endswith(".claude/settings.local.json"))
+        self.assertFalse(self.path("claude").exists())
+        with self.assertRaisesRegex(ValueError, "local-option-claude-only"):
+            install(self.root, "codex", local=True)
+        install(self.root, "codex")
+        subprocess.run(["git", "-C", str(self.root), "add", ".codex/hooks.json"], check=True)
+        checked = install(self.root, "codex", check=True)
+        self.assertTrue(any("hook-config-tracked-by-git" in w for w in checked["warnings"]))
+
+    def test_linked_git_worktree_resolves_to_worktree_root(self):
+        main_repo = self.base / "wt-main"
+        main_repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(main_repo)], check=True)
+        subprocess.run(["git", "-C", str(main_repo), "config", "user.email", "test@example.com"], check=True)
+        subprocess.run(["git", "-C", str(main_repo), "config", "user.name", "Test"], check=True)
+        (main_repo / "README.md").write_text("# Main\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(main_repo), "add", "README.md"], check=True)
+        subprocess.run(["git", "-C", str(main_repo), "commit", "-q", "-m", "init"], check=True)
+        wt_dir = self.base / "wt-feature"
+        subprocess.run(["git", "-C", str(main_repo), "worktree", "add", "-q", "-b", "feat", str(wt_dir)], check=True)
+        self.addCleanup(lambda: subprocess.run(
+            ["git", "-C", str(main_repo), "worktree", "remove", "--force", str(wt_dir)],
+            capture_output=True,
+        ))
+        plan_dir = wt_dir / "docs" / "exec-plans" / "active"
+        plan_dir.mkdir(parents=True)
+        (plan_dir / "feat.md").write_text("# Feat\n\n## 接续摘要\n- worktree slice\n", encoding="utf-8")
+
+        cmd = [sys.executable, "-B", "-X", "utf8", str(SCRIPTS / "session_start.py"),
+               "--host", "codex", "--project", str(main_repo), "--state-dir", str(self.cache)]
+        payload = {"cwd": str(wt_dir), "session_id": "wt-sess", "source": "startup"}
+        run = subprocess.run(cmd, input=json.dumps(payload), capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        ctx = json.loads(run.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn(str(wt_dir), ctx)
+        self.assertIn("docs/exec-plans/active/feat.md", ctx)
+
 
 if __name__ == "__main__":
     unittest.main()

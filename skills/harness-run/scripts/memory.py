@@ -9,7 +9,7 @@ import re
 import sys
 import unicodedata
 
-from memory_store import Store, Note, digest, packed
+from memory_store import Store, Note, digest, doc_tier, packed
 
 
 def normalize(text: str) -> str:
@@ -30,18 +30,35 @@ def query_echo(text: str, query: str) -> bool:
     return all(word in noise for word in re.findall(r"\w+", remainder))
 
 
-def score(query: str, title: str, body: str, path: str) -> tuple:
+def score(query: str, title: str, body: str, path: str, tier: int = 0) -> tuple:
     words = terms(query)
     title, body, path = map(normalize, (title, body, path))
-    identifiers = sum(bool(re.search(r"\d", w)) and w in body + title + path for w in words)
+    hay = body + "\n" + title + "\n" + path
+    # Mixed alphanumeric tokens (e.g. BUG-014, TD-31, v2, 0xC0000409) carry strong identity;
+    # bare numbers (like years 2014/2026) score as normal terms instead of overriding all words.
+    code_ids = sum(bool(re.search(r"[a-z]", w) and re.search(r"\d", w)) and w in hay for w in words)
     body_hits = sum(w in body for w in words)
     title_hits = sum(w in title for w in words)
     path_hits = sum(w in path for w in words)
-    # Chinese phrases retain whole-phrase matches; bigrams provide partial recall.
+    # Chinese phrases retain whole-phrase matches; bigrams provide partial recall across body & title.
     pairs = {w[i:i+2] for w in words if re.fullmatch(r"[\u3400-\u9fff]+", w)
              for i in range(len(w) - 1)}
-    partial = sum(p in body for p in pairs) / max(1, len(pairs))
-    return identifiers, body_hits, title_hits, path_hits, partial
+    body_partial = sum(p in body for p in pairs) / max(1, len(pairs)) if pairs else 0.0
+    title_partial = sum(p in title or p in path for p in pairs) / max(1, len(pairs)) if pairs else 0.0
+    if not (code_ids or body_hits or title_hits or path_hits or body_partial or title_partial):
+        return (0, 0.0, 0, 0.0, 0, 0)
+    tier_boost = {3: 4.0, 2: 2.0, 1: 0.0, 0: 0.0}.get(tier, 0.0) if (body_hits or body_partial >= 0.5) else 0.0
+    weighted = round(
+        code_ids * 4.0
+        + body_hits * 2.5
+        + body_partial * 2.0
+        + title_hits * 1.2
+        + path_hits * 0.8
+        + title_partial * 0.6
+        + tier_boost,
+        4,
+    )
+    return code_ids, weighted, body_hits, round(body_partial, 4), title_hits, path_hits
 
 
 def location(text: str, query: str) -> int:
@@ -158,12 +175,13 @@ def recall(store: Store, query: str, budget=3000, limit=3, transcript=None) -> d
     for note in store.nodes.values():
         if not note.searchable:
             continue
-        relevance = score(query, note.title, note.search_body if note.search_body is not None else note.body, note.key)
+        status, successor, fault = store.resolve(note)
+        tier = doc_tier(note.path) if status in {"accepted", "unmarked"} else 0
+        relevance = score(query, note.title, note.search_body if note.search_body is not None else note.body, note.key, tier=tier)
         if not any(relevance):
             continue
         record = doc_record(store, note, query)
         add(note.key, relevance, record)
-        status, successor, fault = store.resolve(note)
         if successor and not fault:
             # Carry the predecessor's relevance so renamed current rules survive limit=1.
             current = doc_record(store, successor, query, full=True)
@@ -180,7 +198,7 @@ def recall(store: Store, query: str, budget=3000, limit=3, transcript=None) -> d
                 if not any(relevance):
                     continue
                 if row["role"] == "user" and query_echo(row["text"], query):
-                    relevance = (0, 0, 0, 0, 0)
+                    relevance = (0, 0.0, 0, 0.0, 0, 0)
                 add(f"session:{index}", relevance, session_record(store, transcript, rows, index, query))
         except (OSError, ValueError, UnicodeError) as exc:
             warnings.append(str(exc) if isinstance(exc, ValueError) else "transcript-unreadable")
@@ -293,11 +311,21 @@ def main():
     entry.add_argument("--event", choices=["startup", "compact", "clear", "resume", "fork"], default="startup")
     entry.add_argument("--plan")
     entry.add_argument("--state-dir")
+    doc_check = subs.add_parser("doctor")
+    doc_check.add_argument("--strict", action="store_true", help="Exit non-zero on warnings as well as errors")
+    doc_check.add_argument("--max-issues", type=positive, default=50)
     args = parser.parse_args()
     try:
         if args.command == "entry":
             from memory_entry import navigation
             result = navigation(args.project, args.host, args.session, args.event, args.plan, args.state_dir)
+        elif args.command == "doctor":
+            from memory_doctor import audit
+            store = Store(args.project, args.source)
+            result = audit(store, max_issues=args.max_issues)
+            print(packed(result))
+            failed = (not result["ok"]) or (args.strict and result["summary"]["warnings"] > 0)
+            return 1 if failed else 0
         else:
             if args.max_chars < 256:
                 raise ValueError("budget-minimum-256")

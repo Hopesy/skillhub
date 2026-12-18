@@ -15,15 +15,25 @@
 ```markdown
 # {{PROJECT}}
 
-本文件是项目导航；沿用当前任务的计划和已读上下文，按需读取：
+本文件是项目导航与运行入口；沿用当前活跃计划和已读上下文，按需读取：
 
-- `docs/REPO_COLLAB_GUIDE.md`：首次接手或协作规则变化时读。
-- `docs/ARCHITECTURE.md`：了解模块和数据流；只读当前任务涉及部分。
-- `docs/design/`：现行专题方案、业务规则与接口契约，按架构或计划中的链接读取。
-- `docs/PLANS_GUIDE.md`：需要建立或恢复复杂任务计划时读；现有计划在 `docs/exec-plans/active/`。
-- `docs/HISTORY_GUIDE.md`：实质变更任务交付或阶段留档时读。
+- `docs/REPO_COLLAB_GUIDE.md`：首次接手或协作/文档红线变化时读。
+- `docs/ARCHITECTURE.md`：模块边界与数据流；只读当前任务涉及部分。
+- `docs/design/`：现行专题方案、业务规则与接口契约，按架构或计划链接读取。
+- `docs/exec-plans/active/`：当前活跃计划（先读首屏 `## 接续摘要`）。
+- `docs/exec-plans/bug-tracker.md`：真 Bug 全周期台账与已关闭回归索引。
+- `docs/exec-plans/tech-debt-tracker.md`：非缺陷技术债与已知边界。
+- `docs/histories/`：已交付变更与专题验收摘要。
 
-复杂任务沿用一份执行计划，先读其顶部接续摘要，TODO 和进度写在该计划；同一任务沿用一份 history。用户修正及时写回约束，重要节点更新进度。长期规则保存在架构或 design 专题；用户要求单独记录时保留独立文档和入口。恢复上下文时核对最新约束、被测版本和下一动作；历史疑问先查短摘录再展开。现行结论沿上述入口读取，历史版本通过 Git 追溯。
+## 运行与测试速查
+
+- 启动：{{真实启动命令}}
+- 测试：{{真实测试命令及隔离说明}}
+- 数据红线：{{禁止测试写入正式数据目录等硬约束，无则简写}}
+
+## 维护约定
+
+复杂任务沿用一份精简活跃计划，首屏保留 `## 接续摘要`，已完成切片及时沉降到 `docs/histories/`；真 Bug 闭环记入 `bug-tracker.md` 并附回归测试。用户修正及时写回约束，长期规则维护在 `docs/design/` 或架构文档，高风险反转/否决注明 `superseded_by` 或 `status: rejected`。恢复上下文时核对最新约束、`HEAD` 与脏工作区范围；交付或交接前跑一次 `memory.py doctor`。
 ```
 
 ### README.md
@@ -50,7 +60,7 @@
 - `AGENTS.md`：协作导航，按需阅读。
 - `docs/ARCHITECTURE.md`：模块边界和数据流。
 - `docs/design/`：专题方案、业务规则和接口契约。
-- `docs/exec-plans/`：当前目标、里程碑与接续信息。
+- `docs/exec-plans/`：活跃计划、缺陷台账与非缺陷技术债。
 - `docs/histories/`：已交付变更摘要。
 
 ## 许可证
@@ -158,6 +168,11 @@ __pycache__/
 
 # Cache
 .cache/
+
+# Machine-local AI agent hooks (embed local absolute paths; keep untracked)
+.agents/hooks.json
+.codex/hooks.json
+.claude/settings.local.json
 ```
 
 ---
@@ -178,13 +193,13 @@ __pycache__/
 
 ## 文档维护
 
-- 文档以信息准确、简洁和便于接续为准；普通维护聚焦结论、约束、进度、证据和导航。
-- `AGENTS.md` 保持导航；本指南和模板通常不随普通代码改动更新。
-- 复杂任务先建立或接续现有 plan；一个持续目标用一份进度清单，不另建运行日志或交接文档。
-- 里程碑、重要方向变化、阻塞或交接时更新计划；结构事实变化时更新架构。
-- 任务交付前同步受影响的使用说明，并按 `HISTORY_GUIDE.md` 汇总同一任务的 history。
-- 重要规则写回现有主题并回读核对；计划和 history 引用现行位置。决定反转标注旧决定的替代位置，失败方案保留条件和原因。
-- 已有内容能承载的信息直接补在对应位置；独立专题默认放在 `docs/design/`。用户要求单独记录时保留独立文档，指定名称与路径优先。
+- 文档以信息准确、简洁和便于接续为准；同一信息维护一处，其他位置链接。
+- `AGENTS.md` 保持短导航与真实命令速查；本指南只在协作规则变化时更新。
+- **活跃计划（`docs/exec-plans/active/`）**：首屏前 50 行固定保留 `## 接续摘要`（目标、最新约束、当前切片、已验 `HEAD`/脏范围、待验项、下一动作）；有限期目标完成后移至 `completed/`，长期滚动计划每验收完一个切片即沉降到 `docs/histories/` 并从活跃正文移除，保持精简（≤ 300 行 / 40 KB）。
+- **缺陷台账（`docs/exec-plans/bug-tracker.md`）**：只记越过开发自测的真缺陷（行为已错），上半区管 `待修复`/`外部阻塞`/`已修待发`，下半区按 `### BUG-YYYYMMDD-slug` 沉淀根因与固化回归测试；发版后回扫关闭 `已修待发`；禁止用裸行 `status:`（改用 `- 状态：`）。
+- **技术债（`docs/exec-plans/tech-debt-tracker.md`）**：仅记功能未坏的工程妥协、旧测试夹具与环境/样本限制。
+- **专题与历史**：结构事实更新 `docs/ARCHITECTURE.md`，现行规则更新 `docs/design/`，交付结果归并至 `docs/histories/`（大文件按年/版本分卷，不移入 `docs/archive/`）。
+- **单写者与退出门禁**：并行子代理/worktree 不直接写共享计划与台账，由主协调者核验后统一落盘；交付或交接前运行 `memory.py doctor` 检查链接、状态、计划体量与本机 hook 入库情况。
 
 ## 提交与配置
 
@@ -221,73 +236,44 @@ __pycache__/
 验证和推进状态见当前执行计划；本文件只在结构事实变化时更新。
 ```
 
-### docs/HISTORY_GUIDE.md
+### docs/exec-plans/bug-tracker.md
 
 ```markdown
-# 变更历史记录规范
+# 缺陷台账
 
-history 汇总已交付的实质变更，不记录逐轮工作日志。
+记录越过开发自测的真实缺陷（当前行为已错：报错、崩溃、错写、静默错漏、越权、明确性能退化或兼容故障）。新功能开发过程中的常规调试报错不入表；功能未坏的工程债放 `tech-debt-tracker.md`。
 
-- 默认在实质变更任务交付时记录；长任务需要阶段留档时更新同一文件。
-- 同一任务跨轮次、会话或多个修复切片，沿用同一份 history，不按循环或里程碑重复建文件。
-- 纯问答、研究、普通测试运行不单独记录。
-- 保留用户诉求、主要改动、设计理由、必要验证结论和关键文件；已有计划和测试报告直接引用，不整份复制。
-- 长期规则在对应主题维护，history 链接现行决定和必要的替代关系。验收记录被测版本或工作区变更范围。
-- 不包含密钥、私人本地路径、敏感信息和原始日志；执行环境字段只填确实已知且有用的内容。
+> 注意：为避免与决策状态机冲突，Bug 条目统一使用列表字段 `- 状态：...`，禁止在标题下写裸行 `status: open/fixed/closed`。
 
-默认目录 `docs/histories/YYYY-MM/`，文件名 `YYYYMMDD-HHmm-task-slug.md`，模板见 `docs/histories/template.md`。既有发布变更记录继续维护，history 链接相应条目。
-```
+## 活跃缺陷（待修复 / 已修待发）
 
-### docs/PLANS_GUIDE.md
+| 编号 | 状态 | 模块 | 现象与复现要点 | 下一步 / 关联版本 |
+| --- | --- | --- | --- | --- |
 
-```markdown
-# Execution Plan 使用说明
+## 已关闭修复记录
 
-长期、跨模块、多阶段或高风险任务需要可恢复的计划。同一目标沿用已有计划；小任务可使用现有清单，不必额外建 plan。
+<!-- 每条保持 3–5 行、≤ 400 字以适配 memory.py recall 摘录；按时间倒序追加；超百条可按年分卷至 docs/histories/bug-fixes-YYYY.md。发版验收后回扫上方“已修待发”条目转入此处。
 
-## 存放位置
-
-- 当前计划：`docs/exec-plans/active/YYYY-MM-DD-<slug>.md`
-- 完成归档：`docs/exec-plans/completed/`
-- 空白模板：`docs/exec-plans/templates/execution-plan.md`
-- 目标外且值得保留的已证实问题：`docs/exec-plans/tech-debt-tracker.md`
-
-## 内容与维护
-
-- 记录目标与范围、关键模块依赖、用户可验收的里程碑、风险和验证入口。
-- 在里程碑完成、重要方向/约束变化、阻塞、交接或交付时更新状态与下一步；普通尝试不触发更新。
-- 交接信息放回当前计划，不另外创建 handoff 或逐轮报告。
-- 顶部接续摘要保留最新用户约束及来源、当前切片、已验证版本、待验证项和下一动作。用户修正立即同步相关决定。
-- 重要决定区分 accepted/proposed/rejected/superseded；旧决定指向现行章节或主题，异常指针先核对。归档前将长期约定写回对应主题并回读。
-- 只有原计划目标达成（涉及主观交互体验时经用户确认）才归档；部分完成、预算结束或外部阻塞保留真实状态。
-- 长日志和测试报告仅引用位置。目标内未完成项留在计划，不复制到技术债清单。
-```
-
-### docs/exec-plans/README.md
-
-```markdown
-# Execution Plans
-
-这个目录用于存放长期任务的执行计划。
-
-- 进行中的计划放在 `active/`
-- 已完成的计划移到 `completed/`
-- 新计划从 `templates/execution-plan.md` 开始
-- 暂时不做但需要持续跟踪的问题放到 `tech-debt-tracker.md`
+### BUG-YYYYMMDD-slug {#bug-YYYYMMDD-slug}
+- 状态：已关闭（生效版本/环境） | 模块：<模块名>
+- 现象与根因：<触发条件与根本原因>
+- 修复与回归测试：<关键改动文件>；回归 `<测试路径/用例名>`
+- 证据：<验证报告或提交链接>
+-->
 ```
 
 ### docs/exec-plans/tech-debt-tracker.md
 
 ```markdown
-# 技术债追踪
+# 技术债与已知边界
 
-这里记录当前目标外已证实的实现或维护缺陷。待开发能力、尚待验收事项和待排期需求在对应活动计划中维护；拟定选型在设计文档中说明。
+记录当前功能未坏、但需要长期跟踪的非缺陷工程债与已知边界（架构待重构、旧测试夹具过期、低版本/特殊环境未覆盖、账号权限或样本数据限制）。真 Bug 统一在 `bug-tracker.md` 跟踪。
 
-| 日期 | 区域 | 债务描述 | 为什么会存在 | 计划中的后续动作 |
+| 日期 | 区域 | 债务或边界描述 | 为什么会存在 | 计划中的后续动作 |
 | --- | --- | --- | --- | --- |
 ```
 
-### docs/exec-plans/templates/execution-plan.md
+### 活跃计划参考结构（留在 skill 内按需实例化到 `docs/exec-plans/active/YYYY-MM-DD-<slug>.md`）
 
 ```markdown
 # <目标的执行计划>
@@ -340,7 +326,7 @@ status: accepted
 - 已否决方案使用 rejected，简述失败条件和原因。
 ```
 
-### docs/histories/template.md
+### 变更历史参考结构（留在 skill 内按需实例化到 `docs/histories/YYYY-MM/YYYYMMDD-HHmm-<slug>.md` 或阶段交付记录）
 
 ```markdown
 ## [YYYY-MM-DD HH:mm] | Task: <简短任务名>

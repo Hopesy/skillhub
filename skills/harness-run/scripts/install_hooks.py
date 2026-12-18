@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import subprocess
 import sys
 import tempfile
 
@@ -17,12 +18,17 @@ from memory_store import packed, read_text, safe_path
 
 HOOK_NAME = "harness-run"
 MARKER = "harness-run: session context"
-POWERSHELL_PREFIX = "powershell.exe -NoProfile -NonInteractive -EncodedCommand "
+POWERSHELL_PREFIX = "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand "
+LEGACY_POWERSHELL_PREFIXES = (
+    POWERSHELL_PREFIX,
+    "powershell.exe -NoProfile -NonInteractive -EncodedCommand ",
+)
 CONFIGS = {
     "antigravity": ".agents/hooks.json",
     "claude": ".claude/settings.json",
     "codex": ".codex/hooks.json",
 }
+CLAUDE_LOCAL_CONFIG = ".claude/settings.local.json"
 ANTIGRAVITY_ALT_CONFIGS = (".agent/hooks.json", "_agents/hooks.json", "_agent/hooks.json")
 ANTIGRAVITY_FLAT_EVENTS = {"SessionStart", "PreInvocation", "PostInvocation", "Stop"}
 ANTIGRAVITY_GROUPED_EVENTS = {"PreToolUse", "PostToolUse"}
@@ -86,15 +92,16 @@ def is_owned_antigravity_handler(item):
     command = item.get("command")
     if not isinstance(command, str):
         return False
-    if command.startswith(POWERSHELL_PREFIX):
-        token = command[len(POWERSHELL_PREFIX):].strip()
-        try:
-            decoded = base64.b64decode(token, validate=True).decode("utf-16le")
-        except (ValueError, UnicodeError):
-            return False
-        return (decoded.startswith("& '") and decoded.endswith("; exit $LASTEXITCODE")
-                and " '-B' '-X' 'utf8' " in decoded
-                and " '--host' 'antigravity' '--project' " in decoded)
+    for prefix in LEGACY_POWERSHELL_PREFIXES:
+        if command.startswith(prefix):
+            token = command[len(prefix):].strip()
+            try:
+                decoded = base64.b64decode(token, validate=True).decode("utf-16le")
+            except (ValueError, UnicodeError):
+                return False
+            return (decoded.startswith("& '") and decoded.endswith("; exit $LASTEXITCODE")
+                    and " '-B' '-X' 'utf8' " in decoded
+                    and " '--host' 'antigravity' '--project' " in decoded)
     try:
         argv = shlex.split(command, posix=True)
     except ValueError:
@@ -162,13 +169,29 @@ def merge_config(data, entry, host="codex"):
     return result
 
 
-def install(project, host, plan=None, script=None, check=False, session_cwd=None):
+def _is_git_tracked(root: Path, rel: str) -> bool:
+    try:
+        proc = subprocess.run(
+            ["git", "ls-files", "--error-unmatch", "--", rel],
+            cwd=root,
+            capture_output=True,
+            timeout=5,
+        )
+        return proc.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def install(project, host, plan=None, script=None, check=False, session_cwd=None, local=False):
     root = Path(project).resolve()
     if not root.is_dir():
         raise ValueError("project-missing")
     if host not in CONFIGS:
         raise ValueError("host-invalid")
-    path = safe_path(root, CONFIGS[host])
+    if local and host != "claude":
+        raise ValueError("local-option-claude-only")
+    rel_config = CLAUDE_LOCAL_CONFIG if (host == "claude" and local) else CONFIGS[host]
+    path = safe_path(root, rel_config)
     original = path.read_bytes() if path.exists() else None
     data = json.loads(original.decode("utf-8-sig"), object_pairs_hook=unique_keys) if original is not None else {}
     merged = merge_config(data, hook_entry(root, host, plan, script), host)
@@ -182,6 +205,11 @@ def install(project, host, plan=None, script=None, check=False, session_cwd=None
         result["session_scope"] = "inside-project" if session_root.is_relative_to(root) else "outside-project"
         if result["session_scope"] == "outside-project":
             result["warnings"].append("session-cwd-outside-project: open the host session in the project to load its hooks")
+    if _is_git_tracked(root, rel_config):
+        hint = " or pass --local for .claude/settings.local.json" if host == "claude" and not local else ""
+        result["warnings"].append(
+            f"hook-config-tracked-by-git: {rel_config} embeds machine-local paths; keep it untracked{hint}"
+        )
     if host == "codex":
         toml = safe_path(root, ".codex/config.toml")
         if toml.is_file() and "[hooks" in read_text(toml):
@@ -220,9 +248,11 @@ def main():
     parser.add_argument("--plan", help="Optional project-relative current plan")
     parser.add_argument("--check", action="store_true", help="Report drift without writing")
     parser.add_argument("--session-cwd", help="Actual host session cwd, from session metadata rather than a tool's cwd override")
+    parser.add_argument("--local", action="store_true", help="Write Claude Code hooks to untracked .claude/settings.local.json")
     args = parser.parse_args()
     try:
-        result = install(args.project, args.host, args.plan, check=args.check, session_cwd=args.session_cwd)
+        result = install(args.project, args.host, args.plan, check=args.check,
+                         session_cwd=args.session_cwd, local=args.local)
         print(packed(result))
         return 1 if args.check and (result["status"] == "needs-update" or result["session_scope"] == "outside-project") else 0
     except (OSError, ValueError, UnicodeError) as exc:

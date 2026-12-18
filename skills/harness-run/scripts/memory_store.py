@@ -21,6 +21,34 @@ EXPLICIT_ANCHOR = re.compile(r"\s*\{#([\w.-]+)\}\s*$")
 SKIP = {"node_modules", ".git", ".venv", "__pycache__", "dist", "build", "vendor"}
 
 
+def doc_tier(rel: str) -> int:
+    """Document authority tier: 3 authoritative current, 2 active operational, 1 history, 0 other."""
+    normalized = rel.replace("\\", "/").casefold()
+    parts = normalized.split("/")
+    if normalized in {"agents.md", "claude.md"}:
+        return 3
+    if len(parts) >= 2 and parts[0] in {"docs", "doc"}:
+        if parts[1] in {"architecture.md", "design"}:
+            return 3
+        if parts[1] == "exec-plans":
+            if len(parts) >= 3 and parts[2] in {"active", "bug-tracker.md", "tech-debt-tracker.md"}:
+                return 2
+            if len(parts) >= 3 and parts[2] == "completed":
+                return 1
+            return 2
+        if parts[1] == "histories":
+            return 1
+        if parts[1] == "archive":
+            return 0
+        if parts[1] == "repo_collab_guide.md":
+            return 2
+    if parts[0].startswith("readme") and normalized.endswith(".md"):
+        return 2
+    if parts[0] == ".trellis":
+        return 2
+    return 0
+
+
 def digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()[:24]
 
@@ -131,6 +159,17 @@ class Store:
         return (len(parts) >= 2 and parts[0].casefold() in {"docs", "doc"}
                 and parts[1].casefold() == "archive")
 
+    def is_template(self, path: Path | str) -> bool:
+        """Blank scaffold templates stay out of default recall unless explicitly requested."""
+        path = Path(path)
+        parts = tuple(p.casefold() for p in (path.relative_to(self.root) if path.is_absolute() else path).parts)
+        if len(parts) >= 3 and parts[0] in {"docs", "doc"}:
+            if parts[1] == "exec-plans" and parts[2] == "templates":
+                return True
+            if parts[1] == "histories" and parts[2] == "template.md":
+                return True
+        return False
+
     def _discover(self, sources):
         sources = tuple(sources)
         roots = list(itertools.islice(self.root.iterdir(), MAX_ENTRIES + 1))
@@ -153,13 +192,17 @@ class Store:
             return next((i for i, source in enumerate(explicit)
                          if path == source or path.is_relative_to(source)), len(explicit))
 
-        # Selecting docs/ or the project root is not an archive opt-in. Require
-        # an explicit archive directory/file and prune before consuming budgets.
+        # Selecting docs/ or the project root is not an archive/template opt-in. Require
+        # an explicit directory/file and prune before consuming budgets.
         archive_sources = [p for p in explicit if self.is_archive(p)]
+        template_sources = [p for p in explicit if self.is_template(p)]
 
         def included(path):
-            return not self.is_archive(path) or any(
-                path == source or path.is_relative_to(source) for source in archive_sources)
+            if self.is_archive(path):
+                return any(path == source or path.is_relative_to(source) for source in archive_sources)
+            if self.is_template(path):
+                return any(path == source or path.is_relative_to(source) for source in template_sources)
+            return True
 
         for rel in dict.fromkeys([*sources, *defaults]):
             try:

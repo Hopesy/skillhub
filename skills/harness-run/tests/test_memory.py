@@ -506,6 +506,91 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(result["turns"][-1]["turn"], 10)
         self.assertLessEqual(len(packed(result)), 1800)
 
+    def test_authoritative_design_outranks_history_and_bare_year_does_not_hijack(self):
+        self.write("docs/design/storage.md", "# 数据库引擎\n\n正式环境支持 SQL Server 2014 兼容级别 120 与兼容 JSON 函数。\n")
+        self.write("docs/histories/2026-12-notes.md", "# SQL Server 2014 性能记录\n\n2026-12-11 验证 SQL Server 2014 性能记录。\n")
+        self.write("docs/histories/unrelated.md", "# 2014 年迁移日志\n\n2014 年的无关归档记录。\n")
+        hits = recall(self.store(), "SQL Server 2014", limit=3)["hits"]
+        self.assertEqual(hits[0]["path"], "docs/design/storage.md")
+
+    def test_templates_are_excluded_from_default_recall_unless_explicit(self):
+        self.write("docs/exec-plans/templates/execution-plan.md", "# <模板>\n\n## 接续摘要\ntemplate-needle\n")
+        self.write("docs/histories/template.md", "# Template\ntemplate-needle\n")
+        self.write("docs/design/real.md", "# Real\ntemplate-needle actual rule\n")
+        hits = recall(self.store(), "template-needle", limit=5)["hits"]
+        self.assertEqual([h["path"] for h in hits], ["docs/design/real.md"])
+        explicit = recall(self.store(["docs/exec-plans/templates"]), "template-needle", limit=5)["hits"]
+        self.assertIn("docs/exec-plans/templates/execution-plan.md", [h["path"] for h in explicit])
+
+    def test_bug_tracker_recall_and_no_invalid_status_fault(self):
+        self.write("docs/exec-plans/bug-tracker.md",
+                   "# 缺陷台账\n\n"
+                   "## 活跃缺陷（待修复 / 已修待发）\n\n"
+                   "| 编号 | 状态 | 模块 | 现象与复现 | 下一步 |\n"
+                   "| --- | --- | --- | --- | --- |\n"
+                   "| BUG-20261218-timeout | 待修复 | API | 停机扫盘阻塞 | 接入 AbortSignal |\n"
+                   "| BUG-20261218-quota | 已修待发 | Agent | 配额误判 | 随 1.0.39 发布 |\n\n"
+                   "## 已关闭修复记录\n\n"
+                   "### BUG-20261217-horiz-crop {#bug-20261217-horiz-crop}\n"
+                   "- 状态：已关闭（1.0.38） | 模块：图纸识别\n"
+                   "- 现象与根因：横排原件单元格裁偏导致邻行线号静默覆盖。\n"
+                   "- 修复与回归测试：`drawing_cell_confirmation.py` 统一使用 `RowFrame`；回归 `test_horizontal_cell_confirmation`。\n"
+                   "- 证据：[验收](../../docs/histories/validation/report.md)\n")
+        self.write("docs/histories/validation/report.md", "# Report\nok\n")
+        store = self.store()
+        hit = recall(store, "BUG-20261217-horiz-crop", limit=1)["hits"][0]
+        self.assertEqual(hit["section"], "bug-20261217-horiz-crop")
+        self.assertEqual(hit["status"], "unmarked")
+        self.assertNotIn("fault", hit)
+        # Unspaced Chinese query also hits the exact closed bug record.
+        zh_hit = recall(store, "横排单元格裁偏", limit=1)["hits"][0]
+        self.assertEqual(zh_hit["section"], "bug-20261217-horiz-crop")
+
+    def test_doctor_reports_plan_health_links_bugs_status_faults_and_tracked_hooks(self):
+        from memory_doctor import audit
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        subprocess.run(["git", "-C", str(self.root), "config", "user.email", "test@example.com"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "config", "user.name", "Test"], check=True)
+        self.write("docs/exec-plans/active/big.md", "# Big Plan\n" + ("日志行\n" * 420))
+        self.write("docs/exec-plans/bug-tracker.md",
+                   "# 缺陷台账\n\n## 活跃缺陷\n| 编号 | 状态 | 模块 |\n| --- | --- | --- |\n"
+                   "| BUG-1 | 待修复 | API |\n| BUG-2 | 已修待发 | Web |\n\n"
+                   "## 已关闭修复记录\n\n### BUG-0 旧故障\n- 状态：已关闭\n- 根因：某处写错，已改。\n")
+        self.write("docs/design/guide.md",
+                   "# Guide\n\n## Bad\nstatus: open\n\n[缺失](missing.md) [坏锚点](target.md#nope) [好锚点](target.md#a--b)\n")
+        self.write("docs/design/target.md", "# Target\n\n## A / B\nbody\n")
+        self.write(".codex/hooks.json", '{"command": "C:\\\\Python314\\\\python.exe session_start.py"}')
+        subprocess.run(["git", "-C", str(self.root), "add", ".codex/hooks.json"], check=True)
+
+        report = audit(self.store())
+        codes = {item["code"] for item in report["issues"]}
+        self.assertFalse(report["ok"])  # invalid-status is an error
+        self.assertIn("invalid-status", codes)
+        self.assertIn("active-plan-oversized", codes)
+        self.assertIn("active-plan-missing-summary", codes)
+        self.assertIn("closed-bug-missing-regression", codes)
+        self.assertIn("broken-link", codes)
+        self.assertIn("broken-anchor", codes)
+        self.assertIn("hook-config-tracked-by-git", codes)
+        self.assertEqual(report["summary"]["bugs"], {
+            "path": "docs/exec-plans/bug-tracker.md", "open": 1, "fixed_unreleased": 1, "closed": 1
+        })
+        # Verify CLI doctor exits non-zero when errors exist and respects --strict.
+        run = subprocess.run([sys.executable, str(SCRIPTS / "memory.py"), "--project", str(self.root), "doctor"],
+                             capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(run.returncode, 1)
+        self.assertFalse(json.loads(run.stdout)["ok"])
+
+    def test_navigation_auto_discovers_active_plans_when_plan_omitted(self):
+        cache = self.root / "cache"
+        plan = self.write("docs/exec-plans/active/roadmap.md", "# Roadmap\n\n## 接续摘要\n- 当前切片：A\n")
+        first = navigation(str(self.root), session="auto", state_dir=cache)
+        self.assertEqual(first["status"], "injected")
+        self.assertIn("docs/exec-plans/active/roadmap.md", first["context"])
+        self.assertEqual(navigation(str(self.root), session="auto", state_dir=cache)["status"], "deduped")
+        plan.write_text("# Roadmap\n\n## 接续摘要\n- 当前切片：B\n", encoding="utf-8")
+        self.assertEqual(navigation(str(self.root), session="auto", state_dir=cache)["status"], "injected")
+
 
 if __name__ == "__main__":
     unittest.main()

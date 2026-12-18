@@ -9,6 +9,21 @@ import tempfile
 from memory_store import digest, packed, read_text, safe_path
 
 
+def _discover_active_plans(root: Path, limit: int = 3) -> list[Path]:
+    for docs_dir in ("docs", "Docs", "doc", "Doc"):
+        active = root / docs_dir / "exec-plans" / "active"
+        if active.is_dir():
+            files = sorted(
+                p for p in active.iterdir()
+                if p.is_file()
+                and p.suffix.casefold() in {".md", ".mdx"}
+                and p.name.casefold() != "readme.md"
+                and not p.name.startswith(".")
+            )
+            return files[:limit + 1]
+    return []
+
+
 def navigation(project, host="generic", session=None, event="startup", plan=None, state_dir=None):
     root = Path(project).resolve()
     if not root.is_dir():
@@ -26,6 +41,20 @@ def navigation(project, host="generic", session=None, event="startup", plan=None
         except (OSError, ValueError, UnicodeError):
             warnings.append("plan-unavailable")
             plan_hash = "unavailable"
+    else:
+        discovered = _discover_active_plans(root)
+        if discovered:
+            shown = discovered[:3]
+            rels = [p.relative_to(root).as_posix() for p in shown]
+            target = "、".join(rels) + (" 等" if len(discovered) > 3 else "")
+            hashes = []
+            for p in shown:
+                try:
+                    with p.open("rb") as stream:
+                        hashes.append(digest(stream.read(65536).decode("utf-8-sig", errors="replace")))
+                except OSError:
+                    hashes.append("unreadable")
+            plan_hash = digest(packed(hashes))
     text = (
         "harness-run：接续用户目标，按需读取项目知识。\n"
         f"项目根：{root}；先读 AGENTS.md 的导航与记录约定。\n"

@@ -25,16 +25,17 @@
 默认文档位置：
 
 ```text
-AGENTS.md                         # 短导航与记录约定
+AGENTS.md                         # 短导航、运行/测试速查与记录约定
 docs/
-├── ARCHITECTURE.md                # 实际架构、模块、依赖与数据流
+├── ARCHITECTURE.md               # 实际架构、模块、依赖与数据流
+├── REPO_COLLAB_GUIDE.md          # 协作、计划、缺陷与历史维护红线
 ├── design/                       # 现行专题方案、业务规则、接口契约
 ├── exec-plans/
-│   ├── README.md                  # 计划索引
-│   ├── active/                   # 当前目标、TODO、进度、接续摘要
-│   ├── completed/                # 已完成计划
-│   └── tech-debt-tracker.md       # 当前目标外的已证实问题
-└── histories/                    # 已交付变更与验收摘要
+│   ├── active/                   # 精简活跃计划（首屏接续摘要 + 未完项，已完成切片及时沉降）
+│   ├── completed/                # 已完成计划归档
+│   ├── bug-tracker.md            # 真 Bug 全周期台账（活跃表格 + 已关闭回归索引）
+│   └── tech-debt-tracker.md      # 非缺陷技术债与已知边界
+└── histories/                    # 已交付变更摘要与专题验收（如 validation/）
 ```
 
 同主题内容合并，专题放进 `design/`，TODO 和进度放进执行计划，交付结果归入 history。更新链接、脚本和配置并核验后，清理旧文件、跳转入口及迁移副本，统一维护新体系；接入过程不创建 `archive/` 或独立迁移账本。用户约束、未完成事项和重要决定完整承接，历史版本通过 Git 追溯。
@@ -52,7 +53,7 @@ docs/
 
 接入后，日常开发可直接描述需求；agent 按项目 `AGENTS.md` 持续保存用户修正、重要决定和已验证进度。新会话、恢复或压缩后，hook 提供短导航，agent 再读取当前计划。切换宿主时在该宿主触发一次 skill，补齐它的项目 hook。
 
-配置位置：Claude Code 为 `.claude/settings.json`，Codex 为 `.codex/hooks.json`，Antigravity 为 `.agents/hooks.json`。注册脚本保留已有设置并复用自身条目；首次加载按宿主提示完成项目/hook 信任，Codex CLI 可用 `/hooks` 检查。详见 [注册说明](references/memory.md#首次注册项目-hook)。
+配置位置：Claude Code 为 `.claude/settings.json`（共享仓库推荐 `--local` 写 `.claude/settings.local.json`），Codex 为 `.codex/hooks.json`，Antigravity 为 `.agents/hooks.json`；本机 hook 文件嵌入绝对路径，建议保持 Git 未跟踪。注册脚本保留已有设置并复用自身条目，省略 `--plan` 时自动发现 `docs/exec-plans/active/*.md`，且支持同一仓库的关联 Git Worktree；首次加载按宿主提示完成项目/hook 信任，Codex CLI 可用 `/hooks` 检查。详见 [注册说明](references/memory.md#首次注册项目-hook)。
 
 安装或升级后核对宿主技能列表和实际版本。默认允许按任务相关性发现 skill，也支持 `$harness-run` 等方式显式调用。排查清单缺项时核对安装位置（如 Antigravity 扫描全局 `~/.gemini/config/skills/`、项目 `.agents/skills/` 或 `.agents/skills.json`）和 `agents/openai.yaml` 的调用策略；`allow_implicit_invocation: false` 会让技能默认从模型上下文清单中省略。
 
@@ -65,8 +66,9 @@ docs/
 - [现有项目资料整理](references/existing-project.md)
 - [原生持续执行](references/native-runtime.md)
 
-工具回归测试在仓库根目录执行：
+工具回归测试与项目文档体检：
 
 ```text
 python -m unittest discover -s skills/harness-run/tests -v
+python skills/harness-run/scripts/memory.py --project <目标项目> doctor
 ```

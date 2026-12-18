@@ -42,6 +42,40 @@ def format_output(host: str, result: dict) -> dict:
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": result["context"]}}
 
 
+def linked_worktree_root(loc: Path, registered_root: Path) -> Path | None:
+    """If loc sits inside a linked git worktree of registered_root, return that worktree's root."""
+    expected_git = (registered_root / ".git").resolve()
+    if not expected_git.is_dir():
+        return None
+    for candidate in (loc, *loc.parents):
+        dot_git = candidate / ".git"
+        if not dot_git.is_file():
+            continue
+        try:
+            first = dot_git.read_text(encoding="utf-8-sig").splitlines()[0].strip()
+            if not first.lower().startswith("gitdir:"):
+                return None
+            raw = first.split(":", 1)[1].strip()
+            gitdir = Path(raw)
+            if not gitdir.is_absolute():
+                gitdir = (candidate / gitdir).resolve()
+            else:
+                gitdir = gitdir.resolve()
+            commondir_file = gitdir / "commondir"
+            if commondir_file.is_file():
+                common_raw = commondir_file.read_text(encoding="utf-8-sig").strip()
+                common = Path(common_raw)
+                common = (gitdir / common).resolve() if not common.is_absolute() else common.resolve()
+            else:
+                common = gitdir.parent.parent if gitdir.parent.name == "worktrees" else gitdir
+            if common == expected_git:
+                return candidate
+        except (OSError, IndexError, UnicodeError):
+            return None
+        return None
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True)
@@ -61,8 +95,11 @@ def main():
             raise ValueError("hook-project-required")
         root = Path(args.project).resolve() if args.project else locations[0]
         if not any(loc.is_relative_to(root) for loc in locations):
-            print("{}")
-            return 0
+            wt = next((w for loc in locations if (w := linked_worktree_root(loc, root)) is not None), None)
+            if wt is None:
+                print("{}")
+                return 0
+            root = wt
         source = data.get("source")
         event = "startup" if source is None else source
         result = navigation(root, args.host, session_identity(data, args.host),
