@@ -1,4 +1,5 @@
-# local-only credentials (see skills/typos-publish/config.example.json)
+# local-only credentials (see skills/typos/config.example.json)
+skills/typos/config.json
 skills/typos-publish/config.json
 
 # local-only project report configurations (see skills/write-project-reports/references/*.example.json)

@@ -38,7 +38,7 @@ npx skills remove
 | **Revit 开发** | [revit-api](skills/revit-api/) | 基于 `RevitAPI.dll v26.0.4.0` 的离线精准 API 查询库（30 个命名空间 / 2,724 个类型 + 11 套核心模式） | Python 3 |
 | **Revit 开发** | [revit-automate-test](skills/revit-automate-test/) | Revit 插件真机验收：程序集预加载冒烟、`.addin`/MSI 部署核验、UI Automation 驱动 WPF 与 Journal 取证 | Windows PowerShell、Revit 真机环境 |
 | **文档与发布** | [pdf-patch](skills/pdf-patch/) | 无文本层的扫描件/图片型 PDF 局部文字无痕修补（底色噪点采样、多字体对比匹配、基线灰度对齐与截图核验） | Python 3、PyMuPDF、Pillow |
-| **文档与发布** | [typos-publish](skills/typos-publish/) | 自动提取补全 Markdown 文章 Frontmatter（标题、语义英文 `slug`、摘要、分类），确认后单篇或批量发布到 Typos 博客 | Node.js、站点 `config.json` 密钥 |
+| **文档与发布** | [typos](skills/typos/) | 通过一个 Skill 管理文章、日常、瞬间、评论和首页，查看访问统计与密钥权限，保留 Markdown 与图床工作流 | Node.js 22+、Typos API 密钥，上传本地图片时另配图床 |
 
 > **常用组合推荐**
 > - **日常全栈/长程软件研发**：`harness-run`（管架构文档、执行计划与跨会话记忆） + `code-review`（让擅长清爽编码的模型写实现，调用深层推理模型只读抓漏洞并一次性修完）。
@@ -124,13 +124,19 @@ npx skills remove
 - **常用调用示例**：
   - `用 pdf-patch 把这份扫描版 PDF 第 1 页第 3 行的错别字修补为“为”，保持原公文仿宋字体和纸张底色一致。`
 
-#### 8. [`typos-publish`](skills/typos-publish/) — Markdown 博客元数据生成与一键发布
-- **解决什么问题**：本地撰写的原始 Markdown 技术文章缺少博客系统所需的规范 Frontmatter，手动翻译英文 URL `slug`、归纳摘要并逐篇上传效率低。
-- **核心能力**：
+#### 8. [`typos`](skills/typos/) — Typos 博客管理
+
+原 `typos-publish` 已整合进 `typos`。通过 `npx skills add Hopesy/skillhub --skill typos -g` 安装。迁移旧版时先保存本地配置，确认新入口正常后再移除旧版。
+
+- 通过 [JSON 命令](skills/typos/references/resources.md) 使用 Typos 1.3 的 24 个操作。运行 `node scripts/typos.mjs GET me` 核对权限，读取文章、日常、瞬间、评论、首页与统计。JSON 写操作默认预检，确认后加 `--apply`。
+- [Markdown 发布](skills/typos/references/publishing.md)保留单篇、批量和图床处理。
   - 在不改动原文件正文的前提下，自动提取文章标题、生成简短语义化英文 `kebab-case slug`（非拼音或日期）、提炼单句摘要与 1–3 个分类标签。
-  - 先向用户展示完整 YAML Frontmatter 与目标访问链接（`<baseUrl>/posts/<slug>`），经确认后通过临时文件调用 `/api/v1/posts` 接口发布并自动清理临时件；支持多篇文档汇总成表一次性确认后批量发布。
-  - *前置配置*：首次使用将技能目录下的 `config.example.json` 复制为本地 `config.json`，填入站点 `baseUrl` 与后台生成的 API Token。
-- **常用调用示例**：
+  - 在上传图片前用 `upload.mjs --check` 核对 Typos 1.3+ 的授权。确认目标站点、slug、元数据、可见性及图床目标后写入，批量任务可汇总确认。私密文章返回后台保存结果，公开文章附访问链接。
+  - 明确更新已有文章时使用 `--update` 按 slug 执行 PUT，省略日期与可见性时保留原值。旧站沿用 POST，同 slug 会覆盖已有内容。
+  - 本地图片自动转存：Typos 站点本身没有图片上传接口，发布前 `scripts/upload-images.mjs` 会扫描正文里的本地图片引用（`![](相对/绝对路径)`、`<img src>`），逐张上传到自建图床（CloudFlare-ImgBed 风格 `POST /upload`，`Authorization: Bearer <API Token>`，multipart 字段 `file`），并把正文引用替换为图床 URL；任意一张失败即中止发布、不改写文件，`--dry-run` 可先预览。
+- 多个客户端可共用 `~/.config/typos/config.json`，格式见[配置示例](skills/typos/config.example.json)。也可使用技能目录内的 `config.json` 或成对设置环境变量 `TYPOS_URL` 和 `TYPOS_TOKEN`。本地图片使用 `imageHost` 独立配置图床凭据。
+- 常用请求示例
+  - `看看 Typos 最近七天的访问趋势，列出待回复的评论。`
   - `把这篇 Markdown 文章发布到我的 Typos 博客（或批量发布 docs/posts/ 下的三篇文章）。`
 
 ---

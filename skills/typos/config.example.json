@@ -1,0 +1,10 @@
+{
+  "baseUrl": "https://your-typos-site.com",
+  "token": "typos_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "imageHost": {
+    "baseUrl": "https://images.example.com",
+    "token": "在 图床后台 → 系统设置 → 安全设置 → API Token 管理 生成的 Token（需要 upload 权限）",
+    "uploadFolder": "",
+    "returnFormat": "full"
+  }
+}
