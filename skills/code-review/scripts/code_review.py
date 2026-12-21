@@ -17,10 +17,13 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from anchoring import anchor_and_filter_findings
 from codex_runner import (
+    AgentTimeoutError,
     DEFAULT_AGENT,
+    DEFAULT_IDLE_TIMEOUT_SEC,
     DEFAULT_TIMEOUT_SEC,
     build_code_prompt,
     build_plan_prompt,
+    inspect_local_agents,
     normalize_agent_name,
     read_agent_default_profile,
     run_agent_freeform_task,
@@ -78,6 +81,16 @@ def _validate_raw_revision_flags(from_ref: str, to_ref: str, commit_ref: str) ->
         raise ValueError("--commit cannot be combined with --from/--to")
     if to_ref and not from_ref:
         raise ValueError("--to requires --from")
+
+
+def cmd_agents(_args: argparse.Namespace) -> int:
+    """Inspect local CLI agents (`codex`, `claude`, `agy`) availability and configured defaults."""
+    payload = {
+        "default_agent": DEFAULT_AGENT,
+        "agents": inspect_local_agents(),
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
 
 
 def cmd_preview(args: argparse.Namespace) -> int:
@@ -166,6 +179,7 @@ def cmd_discuss(args: argparse.Namespace) -> int:
         effort=e_override,
         resume_id=args.resume_id,
         timeout_sec=args.timeout,
+        idle_timeout_sec=args.idle_timeout,
         keep_mcp=args.keep_mcp,
     )
 
@@ -243,6 +257,8 @@ def cmd_exec(args: argparse.Namespace) -> int:
         effort=e_override,
         resume_id=args.resume_id,
         timeout_sec=args.timeout,
+        idle_timeout_sec=args.idle_timeout,
+        sandbox=args.sandbox,
         keep_mcp=args.keep_mcp,
     )
 
@@ -362,7 +378,9 @@ def cmd_plan(args: argparse.Namespace) -> int:
             model=m_override,
             effort=e_override,
             timeout_sec=args.timeout,
+            idle_timeout_sec=args.idle_timeout,
             keep_mcp=args.keep_mcp,
+            review_session_id=store.session_id,
         )
         runtime_model = str(raw_resp.get("_runtime_model") or "")
         final_model_label = m_override or (f"default({runtime_model})" if runtime_model else m_label)
@@ -618,7 +636,9 @@ def cmd_code(args: argparse.Namespace) -> int:
             model=m_override,
             effort=e_override,
             timeout_sec=args.timeout,
+            idle_timeout_sec=args.idle_timeout,
             keep_mcp=args.keep_mcp,
+            review_session_id=store.session_id,
         )
         runtime_model = str(raw_resp.get("_runtime_model") or "")
         final_model_label = m_override or (f"default({runtime_model})" if runtime_model else m_label)
@@ -704,9 +724,26 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--max-rounds", type=int, default=DEFAULT_MAX_ROUNDS, help="Max review rounds (1..5, default 1)")
         sp.add_argument("--model", default="", help="Optional model override; empty uses selected agent's default config")
         sp.add_argument("--effort", default="", help="Optional reasoning effort override; empty uses selected agent's default config")
-        sp.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_SEC, help="Timeout seconds")
+        sp.add_argument(
+            "--timeout",
+            type=int,
+            default=DEFAULT_TIMEOUT_SEC,
+            help=f"Hard wall-clock ceiling seconds (default {DEFAULT_TIMEOUT_SEC}; 0 disables when --idle-timeout > 0)",
+        )
+        sp.add_argument(
+            "--idle-timeout",
+            type=int,
+            default=DEFAULT_IDLE_TIMEOUT_SEC,
+            help=f"No-output idle stall timeout seconds (default {DEFAULT_IDLE_TIMEOUT_SEC}; 0 disables)",
+        )
         sp.add_argument("--artifact-dir", default="", help="Override .<project>-temp/code-review root")
         sp.add_argument("--keep-mcp", action="store_true", help="Keep user MCP servers enabled")
+
+    sp_agents = sub.add_parser(
+        "agents",
+        help="Inspect local CLI agents (codex/claude/agy) availability and configured default model/effort",
+    )
+    sp_agents.set_defaults(func=cmd_agents)
 
     sp_prev = sub.add_parser("preview", help="Preview deterministic 6-gate file selection without calling an agent")
     add_common_git_flags(sp_prev)
@@ -728,6 +765,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp_exec.add_argument("-p", "--prompt", default="", help="Inline task instructions when no --plan-file is given")
     sp_exec.add_argument("-g", "--goal", default="", help="Additional execution constraints")
     sp_exec.add_argument("--resume-id", default="", help="Optional underlying agent session/conversation ID to continue")
+    sp_exec.add_argument(
+        "--sandbox",
+        default="auto",
+        choices=["auto", "workspace-write", "danger-full-access"],
+        help="Codex write sandbox mode (default auto: respects ~/.codex/config.toml sandbox_mode to avoid Windows EPERM loops)",
+    )
     add_common_agent_flags(sp_exec, with_rounds=False)
     sp_exec.set_defaults(func=cmd_exec)
 
@@ -763,6 +806,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return args.func(args)
+    except AgentTimeoutError as exc:
+        print(json.dumps(exc.to_payload(), ensure_ascii=False), file=sys.stderr)
+        return 1
     except Exception as exc:  # noqa: BLE001
         print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1

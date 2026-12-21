@@ -32,7 +32,7 @@ npx skills remove
 | 分类 | 技能 | 一句话定位 | 主要运行依赖 |
 | :--- | :--- | :--- | :--- |
 | **研发与协同** | [harness-run](skills/harness-run/) | 新老项目标准化接入、跨会话可追溯记忆留存与“编码→测试→真实验收”自主推进 | Python 3、Git |
-| **研发与协同** | [code-review](skills/code-review/) | 本地三端代理（Codex / Claude Code / `agy`）分工协同：方案讨论起草、确定性 6 门过滤审查、跨代理执行 TODO 与漏洞验收 | Python 3、Git、本机 `codex` / `claude` / `agy` |
+| **研发与协同** | [code-review](skills/code-review/) | 本地三端代理（Codex / Claude Code / `agy`）协同开发与验收：查实时配置（`agents`）、讨论起草、确定性 6 门过滤审查、主控自主派发开发（`exec`）与异构漏洞验收 | Python 3、Git、本机 `codex` / `claude` / `agy` |
 | **研发与协同** | [write-project-reports](skills/write-project-reports/) | 从 Claude Code / Codex / Antigravity 三端会话与项目记录自动生成中文日报与周报，内置双栏「完整版 + 零黑话可复制简报」离线 HTML 看板与动态项目管理 | Python 3（读取 `.zst` 归档需 3.14+）、Git、可选 `ego-browser` |
 | **Revit 开发** | [saury-revit](skills/saury-revit/) | 基于 `Saury.Revit.Template` 交互式创建 Revit 2026 插件工程（MVVM + DI）并按规范扩展功能 | .NET 8.0+ SDK、Revit 2026 |
 | **Revit 开发** | [revit-api](skills/revit-api/) | 基于 `RevitAPI.dll v26.0.4.0` 的离线精准 API 查询库（30 个命名空间 / 2,724 个类型 + 11 套核心模式） | Python 3 |
@@ -60,15 +60,15 @@ npx skills remove
   - `使用 harness-run 接入当前项目，整理现有文档并跑通构建测试基线。`
   - `使用 harness-run 接续当前项目的活跃计划，继续完成下一个待验收切片。`
 
-#### 2. [`code-review`](skills/code-review/) — 本地多代理分工协同与确定性审查闭环
-- **解决什么问题**：单一模型既做设计又写代码容易产生盲区（如宏观编码模型偶漏极端并发/边界条件，而高强度推理模型直接下场改码又容易写出层层判空的过度防御样板代码）；同时免去传统审查工具复杂的 API Key 配置。
+#### 2. [`code-review`](skills/code-review/) — 本地多代理协同开发与确定性审查闭环
+- **解决什么问题**：单一模型既做设计又写代码容易产生盲区（如宏观编码模型偶漏极端并发/边界条件，而高强度推理模型直接下场改码又容易写出层层判空的过度防御样板代码）；同时让当前主控能够按任务简繁与各端实时配置自主派发开发，免去手动切终端与复杂 API Key 配置。
 - **核心能力**：
-  - **三端本地 CLI 零配置互通 + 过程实时监控汇报**：默认启动本机 `codex`，也可通过 `--agent claude` 或 `--agent agy` 切换 Claude Code 或 Antigravity CLI，默认原样沿用各代理自身的本地模型配置；调用期间主 Agent 后台监控并随时向用户汇报被调代理的实时进度。
-  - **覆盖研发全流程四类动作**：支持 `discuss`（跨代理只读讨论/起草方案）、`plan`（结构化方案审查）、`exec`（委派目标代理执行 TODO 编码，如在 Codex 中委派 `agy` 编写清爽代码）、`code`（代码改动与需求落实验收）。
-  - **确定性护栏 + 反过度防御**：前置 6 门过滤自动剔除二进制、`.env` 等密钥路径、符号链接越界读取与构建噪音；后置滑动窗口精确修正漂移行号，并通过独立 `suppressed_over_defensive_notes` 分流槽拦截冗余判空和吞错兜底建议。默认 **1 轮深审 + 一次性全量修复交付**（支持按需开启最高 5 轮清零复审）。
+  - **三端本地 CLI 零配置互通 + 实时配置感知与监控汇报**：提供 `agents` 毫秒级查看本机 `codex` / `claude` / `agy` 可用性与实时默认模型/强度；支持双时钟防误杀超时与 `live-status-*.json` 心跳观测，调用期间主 Agent 后台监控并随时汇报实时进度。
+  - **覆盖研发全流程五类动作**：支持 `agents`（查本机配置）、`discuss`（跨代理只读讨论/起草方案）、`plan`（结构化方案审查）、`exec`（主控自主按计划文件或内联 `-p` 委派开发，支持按需 `--effort` 与并行 `git worktree` 隔离）、`code`（只读代码改动与需求落实验收）。
+  - **确定性护栏 + 反过度防御**：前置 6 门过滤自动剔除二进制、`.env` 等密钥路径、符号链接越界读取与构建噪音；后置滑动窗口精确修正漂移行号，并通过独立 `suppressed_over_defensive_notes` 分流槽拦截冗余判空和吞错兜底建议。默认 **1 轮深审 + 一次性全量修复交付**（支持纯只读输出或按需开启最高 5 轮清零复审）。
 - **常用调用示例**：
-  - `用 code-review 先审查当前设计方案，修订后执行 TODO 实现，最后用 Codex 验收并一次性修完所有问题。`
-  - `用 $code-review（--agent agy）先起草并执行重构计划，再对当前工作区改动做代码漏洞审查。`
+  - `用 code-review 推进本次需求：先看下本机 agents 配置，自行判断直接写还是用 exec 委派子任务，最后做异构只读代码验收并一次性修完问题。`
+  - `用 code-review 只读审查当前未提交改动（或对比 main 分支），只输出问题清单与建议，不修改工作区。`
 
 #### 3. [`write-project-reports`](skills/write-project-reports/) — 三端会话取材的中文日报周报与双栏离线看板
 - **解决什么问题**：跨多个项目并行使用 Claude Code、Codex 和 Antigravity 开发时，写日报/周报容易漏掉细节、混淆阶段状态，且研发留痕版与面向领导汇报的大白话版本难以兼顾。

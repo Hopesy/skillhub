@@ -8,12 +8,15 @@ import os
 import platform
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import time
 import tomllib
+import uuid
+from datetime import datetime
 from pathlib import Path
 
 from schemas import build_review_schema
@@ -22,7 +25,11 @@ from selection import DiffFile, SelectionResult
 CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 DEFAULT_AGENT = "codex"
 SUPPORTED_AGENTS = ("codex", "claude", "agy")
-DEFAULT_TIMEOUT_SEC = 900
+DEFAULT_TIMEOUT_SEC = 2400
+DEFAULT_IDLE_TIMEOUT_SEC = 600
+POLL_INTERVAL_SEC = 2.0
+COMPLETION_GRACE_SEC = 3.0
+VALID_CODEX_SANDBOX_MODES = ("read-only", "workspace-write", "danger-full-access")
 MAX_PER_FILE_PATCH_CHARS = 80_000
 TOTAL_INLINE_PATCH_BUDGET = 240_000
 MAX_OVERVIEW_SELECTED_LINES = 400
@@ -54,11 +61,43 @@ def normalize_agent_name(agent: str) -> str:
     raise ValueError(f"Unsupported agent {agent!r}; choose 'codex', 'claude', or 'agy'.")
 
 
+def _codex_cli_env() -> dict[str, str] | None:
+    """A standalone CLI doesn't inherit the Desktop Core's Windows package identity."""
+    if sys.platform != "win32" or "CODEX_WINDOWS_REGISTERED_CORE" not in os.environ:
+        return None
+    env = os.environ.copy()
+    env.pop("CODEX_WINDOWS_REGISTERED_CORE")
+    return env
+
+
+def _is_executable_file(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    if sys.platform == "win32":
+        return path.suffix.lower() in {".exe", ".com", ".bat", ".cmd"}
+    return os.access(path, os.X_OK)
+
+
+def _resolve_override_command(env_var: str) -> list[str] | None:
+    override = os.environ.get(env_var, "").strip()
+    if not override:
+        return None
+    path = Path(override)
+    if sys.platform == "win32" and path.is_file() and path.suffix.lower() == ".ps1":
+        pwsh = shutil.which("pwsh")
+        if pwsh:
+            return [pwsh, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(path)]
+        raise FileNotFoundError(f"{env_var} points to PowerShell script {override!r}, but `pwsh` was not found.")
+    if _is_executable_file(path):
+        return [str(path)]
+    raise FileNotFoundError(f"{env_var} points to a missing or non-executable file: {override!r}")
+
+
 def resolve_codex_command() -> list[str]:
     """Locate the native `codex` binary to avoid console-wrapper flashes on Windows."""
-    override = os.environ.get("CODEX_REVIEW_BIN", "").strip()
-    if override and Path(override).is_file():
-        return [override]
+    override_cmd = _resolve_override_command("CODEX_REVIEW_BIN")
+    if override_cmd is not None:
+        return override_cmd
 
     if sys.platform == "win32":
         arch = platform.machine().lower()
@@ -96,9 +135,9 @@ def resolve_codex_command() -> list[str]:
 
 def resolve_claude_command() -> list[str]:
     """Locate the native `claude` binary to avoid console-wrapper flashes on Windows."""
-    override = os.environ.get("CLAUDE_REVIEW_BIN", "").strip()
-    if override and Path(override).is_file():
-        return [override]
+    override_cmd = _resolve_override_command("CLAUDE_REVIEW_BIN")
+    if override_cmd is not None:
+        return override_cmd
 
     if sys.platform == "win32":
         appdata = os.environ.get("APPDATA", "")
@@ -132,9 +171,9 @@ def resolve_claude_command() -> list[str]:
 
 def resolve_agy_command() -> list[str]:
     """Locate the native Antigravity CLI (`agy.exe` / `agy`)."""
-    override = os.environ.get("AGY_REVIEW_BIN", "").strip()
-    if override and Path(override).is_file():
-        return [override]
+    override_cmd = _resolve_override_command("AGY_REVIEW_BIN")
+    if override_cmd is not None:
+        return override_cmd
 
     if sys.platform == "win32":
         local_app = os.environ.get("LOCALAPPDATA", "")
@@ -202,21 +241,47 @@ def _build_agy_env() -> dict[str, str]:
     return env
 
 
+def _load_codex_effective_config() -> dict:
+    """Load `$CODEX_HOME/config.toml` and overlay the active `profile` table when configured."""
+    codex_home = Path(os.environ.get("CODEX_HOME", "") or (Path.home() / ".codex"))
+    cfg_path = codex_home / "config.toml"
+    if not cfg_path.is_file():
+        return {}
+    try:
+        data = tomllib.loads(cfg_path.read_bytes().decode("utf-8", errors="replace"))
+    except Exception:  # noqa: BLE001
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    merged = dict(data)
+    active_profile = str(data.get("profile") or "").strip()
+    profiles = data.get("profiles")
+    if active_profile and isinstance(profiles, dict):
+        prof = profiles.get(active_profile)
+        if isinstance(prof, dict):
+            merged.update(prof)
+    return merged
+
+
 def read_agent_default_profile(agent: str = DEFAULT_AGENT) -> tuple[str, str]:
     """Read display-only default model/effort for `codex`, `claude`, or `agy` without overriding CLI behavior."""
     norm_agent = normalize_agent_name(agent)
     if norm_agent == "claude":
+        settings: dict = {}
         settings_path = Path(os.environ.get("CLAUDE_CONFIG_DIR", "") or (Path.home() / ".claude")) / "settings.json"
         if settings_path.is_file():
             try:
-                s = json.loads(settings_path.read_text(encoding="utf-8", errors="replace"))
-                env_map = s.get("env") if isinstance(s.get("env"), dict) else {}
-                m = str(s.get("model") or env_map.get("ANTHROPIC_MODEL") or "claude-default")
-                e = str(s.get("effortLevel") or "default")
-                return (m, e)
+                loaded = json.loads(settings_path.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(loaded, dict):
+                    settings = loaded
             except Exception:  # noqa: BLE001
                 pass
-        return ("claude-default", "default")
+        env_map = settings.get("env") if isinstance(settings.get("env"), dict) else {}
+        proc_model = os.environ.get("ANTHROPIC_MODEL", "").strip()
+        proc_effort = os.environ.get("CLAUDE_CODE_EFFORT_LEVEL", "").strip()
+        m = str(proc_model or settings.get("model") or env_map.get("ANTHROPIC_MODEL") or "claude-default")
+        e = str(proc_effort or env_map.get("CLAUDE_CODE_EFFORT_LEVEL") or settings.get("effortLevel") or "default")
+        return (m, e)
 
     if norm_agent == "agy":
         agy_settings = Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
@@ -230,17 +295,64 @@ def read_agent_default_profile(agent: str = DEFAULT_AGENT) -> tuple[str, str]:
                 pass
         return ("agy-default", "default")
 
-    codex_home = Path(os.environ.get("CODEX_HOME", "") or (Path.home() / ".codex"))
-    cfg_path = codex_home / "config.toml"
-    if not cfg_path.is_file():
-        return ("codex-default", "default")
-    try:
-        data = tomllib.loads(cfg_path.read_bytes().decode("utf-8", errors="replace"))
-    except Exception:  # noqa: BLE001
+    data = _load_codex_effective_config()
+    if not data:
         return ("codex-default", "default")
     m = str(data.get("model") or "codex-default")
     e = str(data.get("model_reasoning_effort") or "default")
     return (m, e)
+
+
+def inspect_local_agents() -> list[dict]:
+    """Inspect local availability and default model/effort for each supported CLI agent."""
+    resolvers = {
+        "codex": resolve_codex_command,
+        "claude": resolve_claude_command,
+        "agy": resolve_agy_command,
+    }
+    agents: list[dict] = []
+    for agent in SUPPORTED_AGENTS:
+        default_model, default_effort = read_agent_default_profile(agent)
+        try:
+            command = resolvers[agent]()
+            available = True
+            error = ""
+        except FileNotFoundError as exc:
+            command = []
+            available = False
+            error = str(exc)
+        agents.append(
+            {
+                "agent": agent,
+                "available": available,
+                "default_model": default_model,
+                "default_effort": default_effort,
+                "command": command,
+                "error": error,
+            }
+        )
+    return agents
+
+
+def read_codex_configured_sandbox() -> str:
+    """Read user's effective `sandbox_mode` from `$CODEX_HOME/config.toml` (honoring active `profile`)."""
+    data = _load_codex_effective_config()
+    mode = str(data.get("sandbox_mode") or "").strip()
+    return mode if mode in VALID_CODEX_SANDBOX_MODES else ""
+
+
+def resolve_codex_exec_sandbox(is_write: bool, sandbox_override: str = "auto") -> str:
+    """Enforce `read-only` for inspection; honor user's `danger-full-access` in write `exec` to avoid Windows EPERM loops."""
+    if not is_write:
+        return "read-only"
+    override = (sandbox_override or "auto").strip().lower()
+    if override in {"workspace-write", "danger-full-access"}:
+        return override
+    if override != "auto":
+        raise ValueError(f"Unsupported sandbox mode {sandbox_override!r}; choose 'auto', 'workspace-write', or 'danger-full-access'.")
+    if read_codex_configured_sandbox() == "danger-full-access":
+        return "danger-full-access"
+    return "workspace-write"
 
 
 def _format_toml_key(key: str) -> str:
@@ -271,23 +383,48 @@ def _build_mcp_disable_overrides() -> list[str]:
 
 
 def _terminate_process_tree(proc: subprocess.Popen) -> None:
-    if proc.poll() is not None:
-        return
     if sys.platform == "win32":
-        subprocess.run(
-            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-            capture_output=True,
-            creationflags=CREATE_NO_WINDOW,
-        )
+        if proc.poll() is None:
+            kill_ok = False
+            try:
+                res = subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    capture_output=True,
+                    timeout=5,
+                    creationflags=CREATE_NO_WINDOW,
+                )
+                kill_ok = res.returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                kill_ok = False
+            if not kill_ok and proc.poll() is None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
     else:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         except OSError:
-            proc.kill()
-    try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        proc.kill()
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+
+    if proc.poll() is None:
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
 
 
 ANTI_OVER_DEFENSIVE_CHARTER = """## 核心协作定位与反过度防御铁律（必须严格遵守）
@@ -503,16 +640,387 @@ def validate_codex_response_consistency(parsed: dict) -> None:
         raise RuntimeError("Model returned verdict='needs_fix' with empty findings.")
 
 
+class AgentTimeoutError(RuntimeError):
+    """Structured timeout error preserving timeout kind, activity tail, session id, and diagnostics dir."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        timeout_kind: str,
+        elapsed_sec: float,
+        idle_sec: float,
+        agent_session_id: str = "",
+        review_session_id: str = "",
+        diag_dir: str = "",
+        last_activity: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.timeout_kind = timeout_kind
+        self.elapsed_sec = round(elapsed_sec, 2)
+        self.idle_sec = round(idle_sec, 2)
+        self.agent_session_id = agent_session_id
+        self.review_session_id = review_session_id
+        self.diag_dir = diag_dir
+        self.last_activity = last_activity
+
+    def to_payload(self) -> dict:
+        payload: dict = {
+            "error": str(self),
+            "timeout_kind": self.timeout_kind,
+            "elapsed_sec": self.elapsed_sec,
+            "idle_sec": self.idle_sec,
+        }
+        if self.review_session_id:
+            payload["session_id"] = self.review_session_id
+        if self.agent_session_id:
+            payload["agent_session_id"] = self.agent_session_id
+        if self.diag_dir:
+            payload["diag_dir"] = self.diag_dir
+        if self.last_activity:
+            payload["last_activity"] = self.last_activity
+        return payload
+
+
+_SESSION_ID_TEXT_RE = re.compile(r"session id:\s*([0-9a-fA-F-]{8,})", re.I)
+
+
+def _file_size_or_zero(path: Path | None) -> int:
+    if path is None:
+        return 0
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _read_tail_text(path: Path, max_bytes: int = 8192) -> str:
+    try:
+        with path.open("rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - max_bytes))
+            return fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _read_head_text(path: Path, max_bytes: int = 4096) -> str:
+    try:
+        with path.open("rb") as fh:
+            return fh.read(max_bytes).decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _summarize_jsonl_event(obj: dict) -> str:
+    ev_type = str(obj.get("type") or "").strip()
+    if not ev_type:
+        return ""
+    item = obj.get("item")
+    if isinstance(item, dict):
+        itype = str(item.get("type") or "")
+        cmd = str(item.get("command") or "").strip()
+        text = str(item.get("text") or "").strip()
+        detail = cmd or text
+        if detail:
+            detail = " ".join(detail.split())[:140]
+            return f"{ev_type}:{itype} {detail}".strip()
+        if itype:
+            return f"{ev_type}:{itype}"
+    subtype = str(obj.get("subtype") or "").strip()
+    return f"{ev_type}:{subtype}" if subtype else ev_type
+
+
+def _extract_claude_result_envelope(stdout_text: str) -> dict | None:
+    """Extract the final Claude result envelope from either legacy single-JSON or stream-json NDJSON."""
+    stripped = stdout_text.strip()
+    if not stripped:
+        return None
+    try:
+        candidate = json.loads(stripped)
+        if isinstance(candidate, dict):
+            if (
+                candidate.get("type") == "result"
+                or "result" in candidate
+                or "structured_output" in candidate
+                or candidate.get("is_error") is True
+            ):
+                return candidate
+            return None
+    except json.JSONDecodeError:
+        pass
+
+    result_env = None
+    for line in stripped.split("\n"):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and obj.get("type") == "result":
+            result_env = obj
+    return result_env
+
+
+def _inspect_stream_progress(stdout_path: Path, stderr_path: Path) -> dict:
+    """Lightweight bounded head/tail probe for periodic live-status heartbeats."""
+    session_id = ""
+    last_activity = ""
+
+    head_out = _read_head_text(stdout_path)
+    for line in head_out.split("\n"):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            sid = str(obj.get("thread_id") or obj.get("session_id") or obj.get("conversation_id") or "").strip()
+            if sid:
+                session_id = sid
+                break
+
+    tail_out = _read_tail_text(stdout_path)
+    for line in reversed(tail_out.split("\n")):
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("{"):
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                obj = None
+            if isinstance(obj, dict):
+                if not session_id:
+                    sid = str(obj.get("thread_id") or obj.get("session_id") or obj.get("conversation_id") or "").strip()
+                    if sid:
+                        session_id = sid
+                if not last_activity:
+                    last_activity = _summarize_jsonl_event(obj)
+                if session_id and last_activity:
+                    break
+        elif not last_activity:
+            last_activity = line[:180]
+
+    if not session_id or not last_activity:
+        tail_err = _read_tail_text(stderr_path)
+        if not session_id:
+            m = _SESSION_ID_TEXT_RE.search(_read_head_text(stderr_path)) or _SESSION_ID_TEXT_RE.search(tail_err)
+            if m:
+                session_id = m.group(1)
+        if not last_activity:
+            for line in reversed(tail_err.split("\n")):
+                cleaned = line.strip()
+                if cleaned:
+                    last_activity = cleaned[:180]
+                    break
+
+    return {
+        "agent_session_id": session_id,
+        "last_activity": last_activity,
+    }
+
+
+def _collect_completion_evidence(
+    agent_kind: str,
+    stdout_path: Path,
+    stderr_path: Path,
+    out_path: Path | None,
+    fallback_session_id: str = "",
+) -> dict:
+    """Full completion check run only at timeout/grace boundaries across codex, claude, and agy."""
+    progress = _inspect_stream_progress(stdout_path, stderr_path)
+    session_id = progress["agent_session_id"] or fallback_session_id.strip()
+    last_activity = progress["last_activity"]
+    try:
+        full_stdout = stdout_path.read_text(encoding="utf-8", errors="replace") if stdout_path.is_file() else ""
+    except OSError:
+        full_stdout = ""
+
+    norm = agent_kind.strip().lower()
+    if norm == "claude":
+        for line in full_stdout.split("\n"):
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(obj, dict):
+                sid = str(obj.get("session_id") or "").strip()
+                if sid:
+                    session_id = sid
+                    break
+        env = _extract_claude_result_envelope(full_stdout)
+        if env is not None:
+            sid = str(env.get("session_id") or "").strip()
+            if sid:
+                session_id = sid
+            ok = not bool(env.get("is_error"))
+            return {
+                "has_sign": ok,
+                "is_complete": ok,
+                "agent_session_id": session_id,
+                "last_activity": last_activity or "result",
+            }
+        return {
+            "has_sign": False,
+            "is_complete": False,
+            "agent_session_id": session_id,
+            "last_activity": last_activity,
+        }
+
+    if norm == "agy":
+        stripped = full_stdout.strip()
+        if stripped.startswith("{"):
+            try:
+                env = json.loads(stripped)
+            except json.JSONDecodeError:
+                env = None
+            if isinstance(env, dict):
+                sid = str(env.get("conversation_id") or "").strip()
+                if sid:
+                    session_id = sid
+                is_err = str(env.get("status") or "").upper() == "ERROR" or bool(env.get("error"))
+                has_payload = isinstance(env.get("structured_output"), dict) or bool(str(env.get("response") or "").strip())
+                ok = not is_err and has_payload
+                return {
+                    "has_sign": ok,
+                    "is_complete": ok,
+                    "agent_session_id": session_id,
+                    "last_activity": last_activity or f"agy:{env.get('status') or 'ok'}",
+                }
+        return {
+            "has_sign": False,
+            "is_complete": False,
+            "agent_session_id": session_id,
+            "last_activity": last_activity,
+        }
+
+    # Default: codex (JSONL events + `-o` output file)
+    turn_completed = False
+    for line in full_stdout.split("\n"):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        if not session_id:
+            sid = str(obj.get("thread_id") or "").strip()
+            if sid:
+                session_id = sid
+        if obj.get("type") == "turn.completed":
+            turn_completed = True
+    has_out = _file_size_or_zero(out_path) > 0 if out_path is not None else False
+    return {
+        "has_sign": has_out or turn_completed,
+        "is_complete": turn_completed and has_out,
+        "agent_session_id": session_id,
+        "last_activity": last_activity or ("turn.completed" if turn_completed else ""),
+    }
+
+
+def _write_live_status(status_path: Path | None, payload: dict) -> None:
+    if status_path is None:
+        return
+    tmp_path = status_path.with_name(f".{status_path.name}.tmp")
+    try:
+        tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp_path, status_path)
+    except OSError:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _preserve_timeout_diagnostics(
+    diag_parent: Path | None,
+    task_kind: str,
+    stdout_path: Path,
+    stderr_path: Path,
+    out_path: Path | None,
+    diag_payload: dict,
+) -> str:
+    if diag_parent is None:
+        return ""
+    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+    label = re.sub(r"[^A-Za-z0-9_-]+", "-", task_kind or "run").strip("-") or "run"
+    dest = diag_parent / f"timeout-{label}-{ts}-{uuid.uuid4().hex[:4]}"
+    try:
+        dest.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return ""
+
+    copy_errors: list[str] = []
+    copied_files: list[str] = []
+    for src in (stdout_path, stderr_path, out_path):
+        if src is None or not src.is_file() or _file_size_or_zero(src) <= 0:
+            continue
+        try:
+            shutil.copy2(src, dest / src.name)
+            copied_files.append(src.name)
+        except OSError as exc:
+            copy_errors.append(f"{src.name}: {exc}")
+
+    enriched = dict(diag_payload)
+    enriched["copied_files"] = copied_files
+    if copy_errors:
+        enriched["copy_errors"] = copy_errors
+    try:
+        (dest / "timeout-diag.json").write_text(
+            json.dumps(enriched, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        return str(dest)
+    except OSError:
+        return ""
+
+
 def _execute_headless_process(
     cmd: list[str],
     cwd: Path,
     prompt_path: Path,
     stdout_path: Path,
     stderr_path: Path,
-    timeout_sec: int,
+    timeout_sec: float,
     agent_label: str,
     env: dict[str, str] | None = None,
+    *,
+    agent_kind: str = "codex",
+    idle_timeout_sec: float = DEFAULT_IDLE_TIMEOUT_SEC,
+    watch_idle: bool = True,
+    out_path: Path | None = None,
+    status_path: Path | None = None,
+    task_kind: str = "",
+    diag_parent: Path | None = None,
+    fallback_session_id: str = "",
+    review_session_id: str = "",
+    poll_interval_sec: float = POLL_INTERVAL_SEC,
+    grace_sec: float = COMPLETION_GRACE_SEC,
 ) -> tuple[int, float]:
+    if timeout_sec < 0 or idle_timeout_sec < 0:
+        raise ValueError(f"timeout_sec ({timeout_sec}) and idle_timeout_sec ({idle_timeout_sec}) must be >= 0")
+    effective_idle = idle_timeout_sec if watch_idle else 0.0
+    if not watch_idle and timeout_sec == 0:
+        raise ValueError(
+            f"{agent_label} uses buffered JSON output without idle streaming and does not support --timeout 0 (wall-clock timeout must be > 0)."
+        )
+    if timeout_sec > 0 and effective_idle > 0:
+        effective_idle = min(effective_idle, timeout_sec)
+    if timeout_sec == 0 and effective_idle == 0:
+        raise ValueError("At least one of timeout_sec or active idle_timeout_sec must be > 0")
+
     popen_kwargs: dict = {
         "cwd": str(cwd.resolve()),
         "creationflags": CREATE_NO_WINDOW,
@@ -523,6 +1031,13 @@ def _execute_headless_process(
         popen_kwargs["start_new_session"] = True
 
     started = time.monotonic()
+    last_activity_at = started
+    prev_sizes = (0, 0, 0)
+    last_status_write = 0.0
+    observed_session_id = fallback_session_id.strip()
+    poll_step = max(0.05, float(poll_interval_sec))
+
+    # Release parent file descriptors immediately once Popen duplicates/inherits them into the child.
     with (
         prompt_path.open("rb") as in_fh,
         stdout_path.open("wb") as out_fh,
@@ -535,25 +1050,163 @@ def _execute_headless_process(
             stderr=err_fh,
             **popen_kwargs,
         )
+
+    try:
         try:
-            returncode = proc.wait(timeout=timeout_sec)
-        except subprocess.TimeoutExpired as exc:
-            _terminate_process_tree(proc)
-            raise RuntimeError(f"{agent_label} timed out after {timeout_sec}s") from exc
+            while True:
+                rc = proc.poll()
+                now = time.monotonic()
+                elapsed = now - started
+                sizes = (
+                    _file_size_or_zero(stdout_path),
+                    _file_size_or_zero(stderr_path),
+                    _file_size_or_zero(out_path),
+                )
+                if sizes != prev_sizes:
+                    prev_sizes = sizes
+                    last_activity_at = now
+                idle_sec = now - last_activity_at
+
+                if rc is not None:
+                    return rc, elapsed
+
+                if status_path is not None and (now - last_status_write >= max(poll_step, 1.0) or last_status_write == 0.0):
+                    info = _inspect_stream_progress(stdout_path, stderr_path)
+                    if info["agent_session_id"]:
+                        observed_session_id = info["agent_session_id"]
+                    _write_live_status(
+                        status_path,
+                        {
+                            "pid": proc.pid,
+                            "agent": agent_label,
+                            "task_kind": task_kind,
+                            "elapsed_sec": round(elapsed, 1),
+                            "idle_sec": round(idle_sec, 1),
+                            "idle_timeout_sec": effective_idle,
+                            "wall_timeout_sec": timeout_sec,
+                            "idle_watchdog_active": effective_idle > 0,
+                            "stdout_bytes": sizes[0],
+                            "stderr_bytes": sizes[1],
+                            "out_bytes": sizes[2],
+                            "agent_session_id": observed_session_id,
+                            "last_activity": info["last_activity"],
+                            "log_dir": str(stdout_path.parent),
+                        },
+                    )
+                    last_status_write = now
+
+                hit_idle = effective_idle > 0 and idle_sec >= effective_idle
+                hit_wall = timeout_sec > 0 and elapsed >= timeout_sec
+                if hit_idle or hit_wall:
+                    rc_now = proc.poll()
+                    if rc_now is not None:
+                        return rc_now, time.monotonic() - started
+
+                    ev_before = _collect_completion_evidence(
+                        agent_kind, stdout_path, stderr_path, out_path, observed_session_id
+                    )
+                    if ev_before["agent_session_id"]:
+                        observed_session_id = ev_before["agent_session_id"]
+                    if ev_before["has_sign"]:
+                        try:
+                            rc_grace = proc.wait(timeout=max(0.2, float(grace_sec)))
+                            return rc_grace, time.monotonic() - started
+                        except subprocess.TimeoutExpired:
+                            pass
+
+                    rc_after = proc.poll()
+                    if rc_after is not None:
+                        return rc_after, time.monotonic() - started
+
+                    ev_after = _collect_completion_evidence(
+                        agent_kind, stdout_path, stderr_path, out_path, observed_session_id
+                    )
+                    if ev_after["agent_session_id"]:
+                        observed_session_id = ev_after["agent_session_id"]
+                    if ev_after["is_complete"]:
+                        _terminate_process_tree(proc)
+                        return 0, time.monotonic() - started
+
+                    rc_pre_term = proc.poll()
+                    if rc_pre_term is not None:
+                        return rc_pre_term, time.monotonic() - started
+
+                    timeout_kind = "idle_timeout" if hit_idle else "wall_timeout"
+                    _terminate_process_tree(proc)
+                    final_elapsed = time.monotonic() - started
+                    rc_final = proc.poll()
+                    final_ev = _collect_completion_evidence(
+                        agent_kind, stdout_path, stderr_path, out_path, observed_session_id
+                    )
+                    if rc_final == 0 or final_ev["is_complete"]:
+                        return 0, final_elapsed
+
+                    is_review_task = task_kind in {"plan", "code"}
+                    err_review_sid = review_session_id.strip() if is_review_task else ""
+                    err_agent_sid = "" if is_review_task else final_ev["agent_session_id"]
+                    diag_payload = {
+                        "agent": agent_label,
+                        "task_kind": task_kind,
+                        "timeout_kind": timeout_kind,
+                        "elapsed_sec": round(final_elapsed, 2),
+                        "idle_sec": round(idle_sec, 2),
+                        "idle_timeout_sec": effective_idle,
+                        "wall_timeout_sec": timeout_sec,
+                        "stdout_bytes": _file_size_or_zero(stdout_path),
+                        "stderr_bytes": _file_size_or_zero(stderr_path),
+                        "out_bytes": _file_size_or_zero(out_path),
+                        "agent_session_id": final_ev["agent_session_id"],
+                        "last_activity": final_ev["last_activity"],
+                    }
+                    if err_review_sid:
+                        diag_payload["session_id"] = err_review_sid
+                    diag_dir = _preserve_timeout_diagnostics(
+                        diag_parent, task_kind, stdout_path, stderr_path, out_path, diag_payload
+                    )
+                    reason = (
+                        f"idle for {int(idle_sec)}s (limit {int(effective_idle)}s, total {int(final_elapsed)}s)"
+                        if timeout_kind == "idle_timeout"
+                        else f"exceeded hard wall ceiling {int(timeout_sec)}s (idle {int(idle_sec)}s)"
+                    )
+                    hint = f"; diag={diag_dir}" if diag_dir else ""
+                    if is_review_task:
+                        sid_hint = f"; session={err_review_sid}" if err_review_sid else ""
+                    else:
+                        sid_hint = f"; resume_id={err_agent_sid}" if err_agent_sid else ""
+                    raise AgentTimeoutError(
+                        f"{agent_label} timed out ({timeout_kind}): {reason}{sid_hint}{hint}",
+                        timeout_kind=timeout_kind,
+                        elapsed_sec=final_elapsed,
+                        idle_sec=idle_sec,
+                        agent_session_id=err_agent_sid,
+                        review_session_id=err_review_sid,
+                        diag_dir=diag_dir,
+                        last_activity=final_ev["last_activity"],
+                    )
+
+                sleep_cap = poll_step
+                if effective_idle > 0:
+                    sleep_cap = min(sleep_cap, max(0.05, effective_idle - idle_sec))
+                if timeout_sec > 0:
+                    sleep_cap = min(sleep_cap, max(0.05, timeout_sec - elapsed))
+                time.sleep(sleep_cap)
         except BaseException:
             _terminate_process_tree(proc)
             raise
-
-    return returncode, time.monotonic() - started
+    finally:
+        if status_path is not None:
+            try:
+                status_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _parse_claude_envelope(stdout_text: str, structured_schema: bool = True) -> dict:
-    try:
-        envelope = json.loads(stdout_text)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f"Invalid JSON envelope from claude: {exc}: {stdout_text[:500]}") from exc
-    if not isinstance(envelope, dict):
-        raise RuntimeError("Unexpected non-object output from claude.")
+    envelope = _extract_claude_result_envelope(stdout_text)
+    if envelope is None:
+        raise RuntimeError(
+            f"claude output missing final result envelope (truncated or invalid JSON): {stdout_text[:500]}"
+        )
     if envelope.get("is_error"):
         raise RuntimeError(f"claude reported error: {envelope.get('result') or envelope}")
 
@@ -632,6 +1285,51 @@ def _parse_agy_envelope(stdout_text: str, structured_schema: bool = True) -> dic
     return parsed
 
 
+def _build_codex_exec_cmd(
+    *,
+    cwd: Path,
+    sandbox_mode: str,
+    out_path: Path,
+    model: str = "",
+    effort: str = "",
+    keep_mcp: bool = False,
+    schema_path: Path | None = None,
+    ephemeral: bool = True,
+    resume_id: str = "",
+) -> list[str]:
+    base_cmd = resolve_codex_command()
+    rid = resume_id.strip()
+    cmd = [
+        *base_cmd,
+        "exec",
+        "-C",
+        str(cwd.resolve()),
+        "-s",
+        sandbox_mode,
+        "-c",
+        'approval_policy="never"',
+        "-c",
+        "notify=[]",
+    ]
+    if not keep_mcp:
+        cmd.extend(_build_mcp_disable_overrides())
+    if rid:
+        cmd.append("resume")
+    if model.strip():
+        cmd.extend(["-m", model.strip()])
+    if effort.strip():
+        cmd.extend(["-c", f'model_reasoning_effort="{effort.strip()}"'])
+    cmd.extend(["--skip-git-repo-check", "--json", "-o", str(out_path)])
+    if schema_path is not None:
+        cmd.extend(["--output-schema", str(schema_path)])
+    if ephemeral and not rid:
+        cmd.append("--ephemeral")
+    if rid:
+        cmd.append(rid)
+    cmd.append("-")
+    return cmd
+
+
 def run_codex_structured_review(
     prompt: str,
     mode: str,
@@ -642,6 +1340,9 @@ def run_codex_structured_review(
     effort: str = "",
     timeout_sec: int = DEFAULT_TIMEOUT_SEC,
     keep_mcp: bool = False,
+    *,
+    idle_timeout_sec: int = DEFAULT_IDLE_TIMEOUT_SEC,
+    review_session_id: str = "",
 ) -> tuple[dict, float]:
     """Invoke headless read-only `codex` (default), `claude`, or `agy` with strict JSON Schema output."""
     norm_agent = normalize_agent_name(agent)
@@ -650,6 +1351,8 @@ def run_codex_structured_review(
 
     with tempfile.TemporaryDirectory(prefix=f".run-{norm_agent}-", dir=str(scratch_parent)) as tmp:
         tmp_path = Path(tmp)
+        run_tag = tmp_path.name.lstrip(".")
+        status_path = scratch_parent / f"live-status-{mode}-{run_tag}-{os.getpid()}.json"
         schema_path = tmp_path / "schema.json"
         prompt_path = tmp_path / "prompt.stdin.txt"
         out_path = tmp_path / "output.json"
@@ -666,7 +1369,8 @@ def run_codex_structured_review(
                 *base_cmd,
                 "-p",
                 "--output-format",
-                "json",
+                "stream-json",
+                "--verbose",
                 "--json-schema",
                 schema_json_compact,
                 "--tools",
@@ -693,7 +1397,20 @@ def run_codex_structured_review(
                 cmd.extend(["--effort", effort.strip()])
 
             returncode, elapsed = _execute_headless_process(
-                cmd, cwd, prompt_path, stdout_path, stderr_path, timeout_sec, "claude -p"
+                cmd,
+                cwd,
+                prompt_path,
+                stdout_path,
+                stderr_path,
+                timeout_sec,
+                "claude -p",
+                agent_kind="claude",
+                idle_timeout_sec=idle_timeout_sec,
+                watch_idle=True,
+                status_path=status_path,
+                task_kind=mode,
+                diag_parent=scratch_parent,
+                review_session_id=review_session_id,
             )
             out_text = stdout_path.read_text(encoding="utf-8", errors="replace").strip()
             err_text = stderr_path.read_text(encoding="utf-8", errors="replace").strip()
@@ -710,6 +1427,8 @@ def run_codex_structured_review(
                 "--sandbox",
                 "--output-format",
                 "json",
+                "--print-timeout",
+                "0",
                 f"--json-schema={schema_path}",
                 "--disable-slash-commands",
             ]
@@ -728,6 +1447,13 @@ def run_codex_structured_review(
                 timeout_sec,
                 "agy -p",
                 env=_build_agy_env(),
+                agent_kind="agy",
+                idle_timeout_sec=idle_timeout_sec,
+                watch_idle=False,
+                status_path=status_path,
+                task_kind=mode,
+                diag_parent=scratch_parent,
+                review_session_id=review_session_id,
             )
             out_text = stdout_path.read_text(encoding="utf-8", errors="replace").strip()
             err_text = stderr_path.read_text(encoding="utf-8", errors="replace").strip()
@@ -736,39 +1462,34 @@ def run_codex_structured_review(
             parsed = _parse_agy_envelope(out_text, structured_schema=True)
 
         else:
-            base_cmd = resolve_codex_command()
-            cmd = [
-                *base_cmd,
-                "exec",
-                "-C",
-                str(cwd.resolve()),
-            ]
-            if model.strip():
-                cmd.extend(["-m", model.strip()])
-            if effort.strip():
-                cmd.extend(["-c", f'model_reasoning_effort="{effort.strip()}"'])
-            cmd.extend(
-                [
-                    "-c",
-                    'approval_policy="never"',
-                    "-c",
-                    "notify=[]",
-                    "-s",
-                    "read-only",
-                    "--ephemeral",
-                    "--skip-git-repo-check",
-                    "--output-schema",
-                    str(schema_path),
-                    "-o",
-                    str(out_path),
-                ]
+            cmd = _build_codex_exec_cmd(
+                cwd=cwd,
+                sandbox_mode="read-only",
+                out_path=out_path,
+                model=model,
+                effort=effort,
+                keep_mcp=keep_mcp,
+                schema_path=schema_path,
+                ephemeral=True,
             )
-            if not keep_mcp:
-                cmd.extend(_build_mcp_disable_overrides())
-            cmd.append("-")
 
             returncode, elapsed = _execute_headless_process(
-                cmd, cwd, prompt_path, stdout_path, stderr_path, timeout_sec, "codex exec"
+                cmd,
+                cwd,
+                prompt_path,
+                stdout_path,
+                stderr_path,
+                timeout_sec,
+                "codex exec",
+                env=_codex_cli_env(),
+                agent_kind="codex",
+                idle_timeout_sec=idle_timeout_sec,
+                watch_idle=True,
+                out_path=out_path,
+                status_path=status_path,
+                task_kind=mode,
+                diag_parent=scratch_parent,
+                review_session_id=review_session_id,
             )
             if returncode != 0:
                 err_text = stderr_path.read_text(encoding="utf-8", errors="replace").strip()
@@ -781,9 +1502,19 @@ def run_codex_structured_review(
                 parsed = json.loads(raw_text)
             except json.JSONDecodeError as exc:
                 raise RuntimeError(f"Invalid JSON from codex exec: {exc}: {raw_text[:500]}") from exc
+            progress = _inspect_stream_progress(stdout_path, stderr_path)
+            if progress["agent_session_id"]:
+                parsed["_agent_session_id"] = progress["agent_session_id"]
 
         validate_codex_response_consistency(parsed)
         return parsed, elapsed
+
+
+def _require_nonempty_freeform_response(agent: str, task_kind: str, text: str) -> str:
+    cleaned = text.strip()
+    if not cleaned:
+        raise RuntimeError(f"{agent} ({task_kind}) succeeded but returned an empty response.")
+    return cleaned
 
 
 def run_agent_freeform_task(
@@ -797,6 +1528,9 @@ def run_agent_freeform_task(
     resume_id: str = "",
     timeout_sec: int = DEFAULT_TIMEOUT_SEC,
     keep_mcp: bool = False,
+    *,
+    idle_timeout_sec: int = DEFAULT_IDLE_TIMEOUT_SEC,
+    sandbox: str = "auto",
 ) -> dict:
     """Run a general multi-agent collaboration task (`discuss` plan or `exec` TODO plan) via `codex`, `claude`, or `agy`."""
     if task_kind not in {"discuss", "exec"}:
@@ -807,6 +1541,8 @@ def run_agent_freeform_task(
 
     with tempfile.TemporaryDirectory(prefix=f".{task_kind}-{norm_agent}-", dir=str(scratch_parent)) as tmp:
         tmp_path = Path(tmp)
+        run_tag = tmp_path.name.lstrip(".")
+        status_path = scratch_parent / f"live-status-{task_kind}-{run_tag}-{os.getpid()}.json"
         prompt_path = tmp_path / "prompt.stdin.txt"
         out_path = tmp_path / "output.txt"
         stdout_path = tmp_path / f"{norm_agent}.stdout.log"
@@ -815,11 +1551,17 @@ def run_agent_freeform_task(
 
         if norm_agent == "claude":
             base_cmd = resolve_claude_command()
-            cmd = [*base_cmd, "-p", "--output-format", "json", "--no-chrome", "--disable-slash-commands"]
+            cmd = [
+                *base_cmd,
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--no-chrome",
+                "--disable-slash-commands",
+            ]
             if resume_id.strip():
                 cmd.extend(["-r", resume_id.strip()])
-            else:
-                cmd.append("--no-session-persistence")
             if is_write:
                 cmd.extend(["--permission-mode", "acceptEdits", "--permission-prompts", "none"])
             else:
@@ -847,23 +1589,37 @@ def run_agent_freeform_task(
                 cmd.extend(["--effort", effort.strip()])
 
             returncode, elapsed = _execute_headless_process(
-                cmd, cwd, prompt_path, stdout_path, stderr_path, timeout_sec, f"claude ({task_kind})"
+                cmd,
+                cwd,
+                prompt_path,
+                stdout_path,
+                stderr_path,
+                timeout_sec,
+                f"claude ({task_kind})",
+                agent_kind="claude",
+                idle_timeout_sec=idle_timeout_sec,
+                watch_idle=True,
+                status_path=status_path,
+                task_kind=task_kind,
+                diag_parent=scratch_parent,
+                fallback_session_id=resume_id,
             )
             out_text = stdout_path.read_text(encoding="utf-8", errors="replace").strip()
             err_text = stderr_path.read_text(encoding="utf-8", errors="replace").strip()
             if returncode != 0:
                 raise RuntimeError(f"claude ({task_kind}) exited with code {returncode}: {(err_text or out_text)[-2000:]}")
             info = _parse_claude_envelope(out_text, structured_schema=False)
+            resp_text = _require_nonempty_freeform_response("claude", task_kind, info["response"])
             return {
-                "response": info["response"],
-                "agent_session_id": info["agent_session_id"],
+                "response": resp_text,
+                "agent_session_id": info["agent_session_id"] or resume_id.strip(),
                 "runtime_model": info.get("_runtime_model", ""),
                 "elapsed_sec": round(elapsed, 2),
             }
 
         if norm_agent == "agy":
             base_cmd = resolve_agy_command()
-            cmd = [*base_cmd, "--output-format", "json", "--disable-slash-commands"]
+            cmd = [*base_cmd, "--output-format", "json", "--print-timeout", "0", "--disable-slash-commands"]
             if resume_id.strip():
                 cmd.extend(["-r", resume_id.strip()])
             if is_write:
@@ -885,61 +1641,72 @@ def run_agent_freeform_task(
                 timeout_sec,
                 f"agy ({task_kind})",
                 env=_build_agy_env(),
+                agent_kind="agy",
+                idle_timeout_sec=idle_timeout_sec,
+                watch_idle=False,
+                status_path=status_path,
+                task_kind=task_kind,
+                diag_parent=scratch_parent,
+                fallback_session_id=resume_id,
             )
             out_text = stdout_path.read_text(encoding="utf-8", errors="replace").strip()
             err_text = stderr_path.read_text(encoding="utf-8", errors="replace").strip()
             if returncode != 0:
                 raise RuntimeError(f"agy ({task_kind}) exited with code {returncode}: {(out_text or err_text)[-2000:]}")
             info = _parse_agy_envelope(out_text, structured_schema=False)
+            resp_text = _require_nonempty_freeform_response("agy", task_kind, info["response"])
             return {
-                "response": info["response"],
-                "agent_session_id": info["agent_session_id"],
+                "response": resp_text,
+                "agent_session_id": info["agent_session_id"] or resume_id.strip(),
                 "runtime_model": "",
                 "elapsed_sec": round(elapsed, 2),
             }
 
-        # Default: codex
-        base_cmd = resolve_codex_command()
-        sandbox_mode = "workspace-write" if is_write else "read-only"
-        cmd = [*base_cmd, "exec"]
-        if resume_id.strip():
-            cmd.extend(["resume", resume_id.strip()])
-        cmd.extend(
-            [
-                "-C",
-                str(cwd.resolve()),
-                "-c",
-                'approval_policy="never"',
-                "-c",
-                "notify=[]",
-                "-s",
-                sandbox_mode,
-                "--skip-git-repo-check",
-                "-o",
-                str(out_path),
-            ]
+        # Default: codex (non-ephemeral for discuss/exec so --resume-id works after follow-up or timeout)
+        sandbox_mode = resolve_codex_exec_sandbox(is_write=is_write, sandbox_override=sandbox)
+        cmd = _build_codex_exec_cmd(
+            cwd=cwd,
+            sandbox_mode=sandbox_mode,
+            out_path=out_path,
+            model=model,
+            effort=effort,
+            keep_mcp=keep_mcp,
+            ephemeral=False,
+            resume_id=resume_id,
         )
-        if not resume_id.strip():
-            cmd.append("--ephemeral")
-        if model.strip():
-            cmd.extend(["-m", model.strip()])
-        if effort.strip():
-            cmd.extend(["-c", f'model_reasoning_effort="{effort.strip()}"'])
-        if not keep_mcp:
-            cmd.extend(_build_mcp_disable_overrides())
-        cmd.append("-")
 
         returncode, elapsed = _execute_headless_process(
-            cmd, cwd, prompt_path, stdout_path, stderr_path, timeout_sec, f"codex ({task_kind})"
+            cmd,
+            cwd,
+            prompt_path,
+            stdout_path,
+            stderr_path,
+            timeout_sec,
+            f"codex ({task_kind})",
+            env=_codex_cli_env(),
+            agent_kind="codex",
+            idle_timeout_sec=idle_timeout_sec,
+            watch_idle=True,
+            out_path=out_path,
+            status_path=status_path,
+            task_kind=task_kind,
+            diag_parent=scratch_parent,
+            fallback_session_id=resume_id,
         )
         if returncode != 0:
             err_text = stderr_path.read_text(encoding="utf-8", errors="replace").strip()
             out_text = stdout_path.read_text(encoding="utf-8", errors="replace").strip()
             raise RuntimeError(f"codex ({task_kind}) exited with code {returncode}: {(err_text or out_text)[-2000:]}")
-        resp_text = out_path.read_text(encoding="utf-8", errors="replace").strip() if out_path.is_file() else ""
+        if not out_path.is_file():
+            raise RuntimeError(f"codex ({task_kind}) succeeded but did not produce output file.")
+        resp_text = _require_nonempty_freeform_response(
+            "codex", task_kind, out_path.read_text(encoding="utf-8", errors="replace")
+        )
+        progress = _inspect_stream_progress(stdout_path, stderr_path)
+        session_id = progress["agent_session_id"] or resume_id.strip()
         return {
             "response": resp_text,
-            "agent_session_id": resume_id.strip(),
+            "agent_session_id": session_id,
             "runtime_model": "",
             "elapsed_sec": round(elapsed, 2),
         }
