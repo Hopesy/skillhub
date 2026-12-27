@@ -32,7 +32,7 @@ npx skills remove
 | 分类 | 技能 | 一句话定位 | 主要运行依赖 |
 | :--- | :--- | :--- | :--- |
 | **研发与协同** | [harness-run](skills/harness-run/) | 新老项目标准化接入、跨会话可追溯记忆留存与“编码→测试→真实验收”自主推进 | Python 3、Git |
-| **研发与协同** | [code-review](skills/code-review/) | 本地三端代理（Codex / Claude Code / `agy`）协同开发与验收：查实时配置（`agents`）、讨论起草、确定性 6 门过滤审查、主控自主派发开发（`exec`）与异构漏洞验收 | Python 3、Git、本机 `codex` / `claude` / `agy` |
+| **研发与协同** | [code-review](skills/code-review/) | 本地三端代理（Codex / Claude Code / `agy`）协同开发与验收：查实时配置（`agents`）、讨论起草、确定性 6 门过滤审查、主控自主派发开发（`exec`）与异构漏洞验收 | Python 3.11+（macOS 可自动使用 Codex 自带运行时）、Git、本机 `codex` / `claude` / `agy` |
 | **研发与协同** | [write-project-reports](skills/write-project-reports/) | 从 Claude Code / Codex / Antigravity 三端会话与项目记录自动生成中文日报与周报，内置双栏「完整版 + 零黑话可复制简报」离线 HTML 看板与动态项目管理 | Python 3（读取 `.zst` 归档需 3.14+）、Git、可选 `ego-browser` |
 | **Revit 开发** | [saury-revit](skills/saury-revit/) | 基于 `Saury.Revit.Template` 交互式创建 Revit 2026 插件工程（MVVM + DI）并按规范扩展功能 | .NET 8.0+ SDK、Revit 2026 |
 | **Revit 开发** | [revit-api](skills/revit-api/) | 基于 `RevitAPI.dll v26.0.4.0` 的离线精准 API 查询库（30 个命名空间 / 2,724 个类型 + 11 套核心模式） | Python 3 |

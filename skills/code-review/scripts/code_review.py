@@ -7,9 +7,31 @@ import argparse
 from datetime import datetime
 import hashlib
 import json
+import os
 import sys
 import uuid
 from pathlib import Path
+
+
+def _ensure_cli_python() -> None:
+    """Switch before importing codex_runner, which needs the Python 3.11+ tomllib."""
+    if sys.version_info >= (3, 11):
+        return
+    hint = "code-review requires Python 3.11+; run this script with a newer Python interpreter."
+    if sys.platform == "darwin":
+        runtime = Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3"
+        try:
+            # Avoid a re-exec loop if the bundled interpreter is itself too old.
+            if runtime.is_file() and os.access(runtime, os.X_OK) and not runtime.samefile(sys.executable):
+                args = [str(runtime), "-I", "-B", "-X", "utf8", str(Path(__file__).resolve()), *sys.argv[1:]]
+                os.execv(str(runtime), args)
+        except OSError as exc:
+            raise SystemExit(f"{hint} Could not start the Codex runtime: {exc}") from None
+    raise SystemExit(hint)
+
+
+if __name__ == "__main__":
+    _ensure_cli_python()
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:

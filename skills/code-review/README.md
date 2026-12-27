@@ -2,6 +2,12 @@
 
 驱动本地三端 CLI 代理（**Codex** 默认、**Claude Code**、**Antigravity CLI `agy`**）按实时配置与各自专长协同开发与验收：支持查询本机代理配置（`agents`）、方案讨论起草（`discuss`）、结构化方案审查（`plan`）、主控自主委派开发（`exec`）及确定性代码漏洞验收（`code`）。无需额外配置 API Key，直接复用本机已有登录态与默认模型配置；在调用其他 Agent 过程中由主 Agent 全程后台监控并随时汇总汇报进度。
 
+## Python 运行环境
+
+`code-review` 依赖 Python 3.11+ 的标准库 `tomllib`。在仓库根目录运行 `python3 -B -X utf8 skills/code-review/scripts/code_review.py agents` 可检查本机代理配置，不会调用模型。Windows 可将 `python3` 换成 `python` 或 `py -3`。
+
+如果 macOS 的 `python3` 是旧版本，CLI 会尝试使用 `~/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3`。没有可用的内置运行时，请直接用 Python 3.11+ 启动脚本。无需替换系统 Python。
+
 ## 典型用法
 
 ### 1. 主控作为开发总控（按任务简繁自主决策 + 异构验收）
@@ -51,8 +57,8 @@
 - [双模型分工与反过度防御红线](references/review-rubric.md)
 - [CLI 子命令与 JSON 契约](references/cli-contract.md)
 
-回归测试在仓库根目录执行：
+回归测试直接导入模块，不经过 CLI 的自动切换。请在仓库根目录用 Python 3.11+ 执行（将 `python3` 替换成实际解释器路径）：
 
 ```bash
-python -B -X utf8 -m unittest discover -s skills/code-review/scripts -p "test_*.py" -v
+python3 -B -X utf8 -m unittest discover -s skills/code-review/scripts -p "test_*.py" -v
 ```

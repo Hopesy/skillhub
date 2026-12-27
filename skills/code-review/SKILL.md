@@ -4,7 +4,7 @@ description: "本地三端代理（Codex 默认 / Claude Code / Antigravity CLI 
 license: MIT
 metadata:
   author: Hopesy
-  version: "2.3.0"
+  version: "2.3.1"
 ---
 
 # 本地多代理协同开发与审查闭环（Codex × Claude Code × Antigravity `agy`）
@@ -44,24 +44,26 @@ metadata:
 
 ## 五大协同子命令与典型编排
 
+运行需要 Python 3.11+。以下命令使用 `python3`；Windows 可替换为 `python` 或 `py -3`。macOS 的 `python3` 版本过低时，脚本会尝试切换到 Codex 自带的 Python，不修改系统设置。
+
 以下 `<SKILL_DIR>` 指本 `SKILL.md` 所在目录（例如 `~/.gemini/config/skills/code-review`）。调用跨代理子命令（`discuss` / `plan` / `exec` / `code`）时，均须按守则 1 后台监控并随时向用户同步被调 Agent 的执行进展。
 
 ### 0. 查询本机代理与实时默认配置（`agents`，毫秒级纯本地读取）
 主控在决定派发哪个 Agent 之前，可先快速查看三端可用性与当前实际配置的模型/强度：
 ```powershell
-python -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" agents
+python3 -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" agents
 ```
 
 ### 1. 跨代理讨论或起草方案（`discuss`，只读不改文件）
 当需要调用另一代理参与技术对撞，或委派某端起草精简方案时：
 ```powershell
-python -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" discuss --repo <工作区> --agent <codex|claude|agy> -p "<讨论主题或需求>" [--out-file <方案保存路径>] [--resume-id <上轮agent_session_id>]
+python3 -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" discuss --repo <工作区> --agent <codex|claude|agy> -p "<讨论主题或需求>" [--out-file <方案保存路径>] [--resume-id <上轮agent_session_id>]
 ```
 
 ### 2. 结构化方案深度审查（`plan`，只读）
 对非平凡改动，方案初稿就绪后可调用审查代理（默认 `codex`）核查契约冲突、遗漏边界与过度设计：
 ```powershell
-python -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" plan --repo <工作区> --plan-file <方案路径> --goal "<原始需求与约束>" [--agent codex|claude|agy]
+python3 -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" plan --repo <工作区> --plan-file <方案路径> --goal "<原始需求与约束>" [--agent codex|claude|agy]
 ```
 收到 `BATCH_FIX_AND_DELIVER` 后**一次性修订方案中所有有效问题**并定稿 TODO 清单。
 
@@ -69,14 +71,14 @@ python -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" plan --repo <工作区> -
 - **主控直接实现**：小改动、上下文强耦合或需要快速闭环时，由当前主控直接模块化编码并跑通自检。
 - **主控自主委派 `exec` 实现**：当任务边界清晰或适合借助其他代理的专长/速度/长上下文时，直接按计划文件（`--plan-file`）或内联任务指令（`-p`）派发给 `agy` / `claude` / `codex`（可按任务简繁可选传 `--effort`；并行多写任务时配合 `git worktree` 传不同 `--repo` 并在合入后立即清理）：
   ```powershell
-  python -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" exec --repo <工作区或worktree> --agent <agy|claude|codex> (--plan-file <定稿方案路径> | -p "<清晰的任务范围、约束与验收命令>") [-g "<补充约束>"] [--effort <level>]
+  python3 -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" exec --repo <工作区或worktree> --agent <agy|claude|codex> (--plan-file <定稿方案路径> | -p "<清晰的任务范围、约束与验收命令>") [-g "<补充约束>"] [--effort <level>]
   ```
   命令返回执行结束时工作区相对 `HEAD` 的待审变更快照 `changed_files`、执行报告与 `agent_session_id`（若已返回持久会话 ID，可带 `--resume-id` 追问续改；串行共享工作区需精确归属本轮修改或代理自行提交时，请对照派发前记录的基准或使用独立 `git worktree`）。
 
 ### 4. 代码修改与计划落实验收（`code`，只读）
 编码与本地自检完成后，执行确定性 6 门过滤与只读漏洞验收（默认 `codex`，遵循异构验收原则；若改动已提交或刚合并并行 worktree 分支，务必传 `--from <基准SHA>` 覆盖完整范围）：
 ```powershell
-python -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" code --repo <仓库目录> [--from <base>] [-c <sha>] [--plan-file <定稿方案路径>] -b "<任务目标>" [--agent codex|claude|agy]
+python3 -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" code --repo <仓库目录> [--from <base>] [-c <sha>] [--plan-file <定稿方案路径>] -b "<任务目标>" [--agent codex|claude|agy]
 ```
 - `DELIVER_PASS`（0 问题）：直接交付最终总结。
 - `BATCH_FIX_AND_DELIVER`（默认单轮检出问题）：若用户明确要求“只读审查/不改代码”，直接报告 `findings` 与建议后交付，保持工作区原状；否则**一次性修复全部有效 `findings` 并跑通本地测试**，确认通过后交付最终总结（主控可直接修，也可再次用 `exec` 一次性传入修复清单委派修复）。

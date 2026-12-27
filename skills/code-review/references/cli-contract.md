@@ -1,6 +1,6 @@
 # `code_review.py` CLI 契约与多代理映射说明
 
-脚本位于技能目录 `scripts/code_review.py`。
+脚本位于技能目录 `scripts/code_review.py`。以下使用 `python3`（Python 3.11+）；Windows 可改用 `python` 或 `py -3`。macOS 默认 Python 过旧时，入口会尝试使用 Codex 自带运行时。
 
 ## 1. 三端本地代理与权限映射（`--agent`）
 
@@ -16,25 +16,25 @@
 
 ```powershell
 # 0) 查询本机三端代理可用性与实时默认模型/强度（纯本地读取，不调用模型）
-python -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" agents
+python3 -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" agents
 
 # 1) 确定性 6 门文件筛选预览（不调用模型）
-python -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" preview --repo . [--from main] [-c <sha>]
+python3 -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" preview --repo . [--from main] [-c <sha>]
 
 # 2) 讨论或起草方案（只读，支持 --resume-id 多轮追问、--out-file 保存方案初稿）
-python -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" discuss --repo . --agent <codex|claude|agy> -p "<主题>" [--out-file <plan.md>] [--resume-id <id>]
+python3 -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" discuss --repo . --agent <codex|claude|agy> -p "<主题>" [--out-file <plan.md>] [--resume-id <id>]
 
 # 3) 结构化方案审查（只读，默认 codex 1 轮，最高 5 轮）
-python -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" plan --repo . --plan-file <plan.md> --goal "<需求>" [--agent codex|claude|agy] [--max-rounds 1]
+python3 -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" plan --repo . --plan-file <plan.md> --goal "<需求>" [--agent codex|claude|agy] [--max-rounds 1]
 
 # 4) 委派执行开发任务（允许工作区写入，支持 --plan-file 或内联 -p，返回执行结束时的工作区待审变更快照 changed_files）
-python -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" exec --repo <工作区或worktree> --agent <agy|claude|codex> (--plan-file <plan.md> | -p "<任务与验收约束>") [-g "<补充约束>"] [--effort <level>] [--resume-id <id>]
+python3 -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" exec --repo <工作区或worktree> --agent <agy|claude|codex> (--plan-file <plan.md> | -p "<任务与验收约束>") [-g "<补充约束>"] [--effort <level>] [--resume-id <id>]
 
 # 5) 结构化代码与计划落实验收（只读，默认 codex 1 轮，最高 5 轮；已提交或合并并行 worktree 后须传 --from <基准SHA>）
-python -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" code --repo . [--from <基准SHA或分支>] [-c <sha>] [--plan-file <plan.md>] -b "<背景>" [--agent codex|claude|agy] [--max-rounds 1]
+python3 -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" code --repo . [--from <基准SHA或分支>] [-c <sha>] [--plan-file <plan.md>] -b "<背景>" [--agent codex|claude|agy] [--max-rounds 1]
 
 # 6) 导出审查会话总结
-python -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" summary --repo . --session <session_id> [-f markdown|json]
+python3 -B -X utf8 "<SKILL_DIR>/scripts/code_review.py" summary --repo . --session <session_id> [-f markdown|json]
 ```
 
 ---

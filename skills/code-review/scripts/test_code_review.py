@@ -63,6 +63,46 @@ def project_temp_dir():
         yield Path(tmp)
 
 
+class CliPythonTests(unittest.TestCase):
+    def test_supported_python_does_not_switch(self) -> None:
+        with mock.patch.object(os, "execv") as execute:
+            code_review._ensure_cli_python()
+            execute.assert_not_called()
+
+    @mock.patch.object(sys, "platform", "darwin")
+    @mock.patch.object(sys, "version_info", (3, 9, 6))
+    def test_old_macos_python_preserves_cli_arguments(self) -> None:
+        args = ["preview", "--repo", "path with spaces/项目"]
+        with (
+            mock.patch.object(sys, "argv", ["code_review.py", *args]),
+            mock.patch.object(Path, "is_file", return_value=True),
+            mock.patch.object(os, "access", return_value=True),
+            mock.patch.object(Path, "samefile", return_value=False),
+            mock.patch.object(os, "execv", side_effect=SystemExit(0)) as execute,
+            self.assertRaises(SystemExit) as exit_info,
+        ):
+            code_review._ensure_cli_python()
+        self.assertEqual(exit_info.exception.code, 0)
+        runtime, argv = execute.call_args.args
+        self.assertEqual(Path(runtime).parts[-3:], ("python", "bin", "python3"))
+        self.assertEqual(argv, [runtime, "-I", "-B", "-X", "utf8", str(SCRIPT_DIR / "code_review.py"), *args])
+
+    @mock.patch.object(sys, "platform", "darwin")
+    @mock.patch.object(sys, "version_info", (3, 9, 6))
+    def test_missing_or_same_runtime_fails_without_recursion(self) -> None:
+        for exists in (False, True):
+            with (
+                self.subTest(exists=exists),
+                mock.patch.object(Path, "is_file", return_value=exists),
+                mock.patch.object(os, "access", return_value=True),
+                mock.patch.object(Path, "samefile", return_value=True),
+                mock.patch.object(os, "execv") as execute,
+                self.assertRaisesRegex(SystemExit, r"Python 3\.11\+"),
+            ):
+                code_review._ensure_cli_python()
+            execute.assert_not_called()
+
+
 class SelectionAndGateTests(unittest.TestCase):
     def test_secret_path_gate_blocks_env_test_and_credentials(self) -> None:
         self.assertTrue(is_secret_path(".env"))
